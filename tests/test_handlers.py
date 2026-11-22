@@ -15,11 +15,9 @@ from aiogram.types import ChatMemberMember, ChatMemberOwner, Message, Update, Us
 
 from bot import handlers
 from bot.config import Config
-from bot.edville import parse_entities, parse_schedule
 from bot.handlers import real_teachers, search_teachers
 from bot.storage import Storage
-from tests.test_edville import load
-from tests.test_render import schedule_9a
+from tests.test_edville import timetable
 
 # The handlers' router can belong to only one dispatcher, so tests share one
 # and swap in fresh dependencies for each test. Each test uses its own chat id
@@ -31,16 +29,17 @@ BOT_USER = {"id": 1, "is_bot": True, "first_name": "EdVille", "username": "Edvil
 
 
 class FakeEdville:
+    def __init__(self):
+        self.timetable = timetable()
+
     async def list_entities(self, kind):
-        return parse_entities(load("home.html"), kind)
+        return self.timetable.entities(kind)
 
     async def list_classes(self):
         return await self.list_entities("class")
 
     async def get_schedule(self, kind, slug, max_age=60):
-        if kind == "teacher":
-            return parse_schedule(load("teacher_tyler-quinton.html"), "teacher", "tyler-quinton")
-        return schedule_9a()
+        return self.timetable.schedule(kind, slug)
 
 
 class RecordingSession(BaseSession):
@@ -143,7 +142,7 @@ def test_student_flow():
     h = Harness()
     calls = h.press("role:class")
     assert texts(calls) == ["В каком вы классе?"]
-    assert buttons(calls[-1])[:2] == [("(5)", "pick:class:5"), ("1А", "pick:class:1a")]
+    assert buttons(calls[-1])[:2] == [("1А", "pick:class:1a"), ("2А", "pick:class:2a")]
     assert buttons(calls[-1])[-1] == ("⬅️ Назад", "back")
 
     calls = h.press("pick:class:9a")
@@ -157,14 +156,14 @@ def test_teacher_flow():
     calls = h.press("role:teacher")
     names = [text for text, _ in buttons(calls[-1])]
     assert "Найдите себя в списке" in texts(calls)[0]
-    assert "Tyler Quinton" in names and "Study Time 9A" not in names
+    assert "Адиль Егинбай" in names and "Study Time 9A" not in names
     assert "1/3" in names and "⬅️ Назад" in names
 
-    calls = h.press("pick:teacher:tyler-quinton")
-    assert (h.sub.kind, h.sub.slug, h.sub.title) == ("teacher", "tyler-quinton", "Tyler Quinton")
-    assert texts(calls)[0].startswith("✅ Tyler Quinton")
-    assert "Tyler Quinton · расписание на неделю" in texts(calls)[1]
-    assert "класс 7А" in texts(calls)[1]
+    calls = h.press("pick:teacher:zhasulanbek-bakhtiyar")
+    assert (h.sub.kind, h.sub.slug, h.sub.title) == ("teacher", "zhasulanbek-bakhtiyar", "Жасұланбек Бахтияр")
+    assert texts(calls)[0].startswith("✅ Жасұланбек Бахтияр")
+    assert "Жасұланбек Бахтияр · расписание на неделю" in texts(calls)[1]
+    assert "класс 9А" in texts(calls)[1]
     assert "🔁 Сменить учителя" in menu(calls[-1])
 
 
@@ -182,7 +181,7 @@ def test_teacher_search_by_typing():
     h = Harness()
     h.press("role:teacher")
     calls = h.text("кудайбергенова")  # typed without Kazakh letters
-    assert buttons(calls[-1]) == [("Жанар Құдайбергенова", "pick:teacher:zhanar-dajbergenova"), ("⬅️ Назад", "back")]
+    assert buttons(calls[-1]) == [("Жанар Құдайбергенова", "pick:teacher:zhanar-qudaibergenova"), ("⬅️ Назад", "back")]
 
     calls = h.text("Иванов")
     assert "Никого не нашёл" in texts(calls)[0]
@@ -207,13 +206,13 @@ def test_switching_from_student_to_teacher():
     h.press("pick:class:9a")
     assert texts(h.text("/change")) == ["Вы ученик или учитель?"]
     h.press("role:teacher")
-    h.press("pick:teacher:tyler-quinton")
+    h.press("pick:teacher:zhasulanbek-bakhtiyar")
     assert h.sub.kind == "teacher"
 
 
 def test_menu_change_button_opens_own_list():
     h = Harness()
-    h.press("pick:teacher:tyler-quinton")
+    h.press("pick:teacher:zhasulanbek-bakhtiyar")
     assert "Найдите себя в списке" in texts(h.text("🔁 Сменить учителя"))[0]
 
 
@@ -232,9 +231,9 @@ def test_day_and_week_need_a_choice_first():
 
 def test_teacher_day_view():
     h = Harness()
-    h.press("pick:teacher:tyler-quinton")
+    h.press("pick:teacher:zhasulanbek-bakhtiyar")
     reply = texts(h.text("/week"))[0]
-    assert reply.startswith("🗓 <b>Tyler Quinton")
+    assert reply.startswith("🗓 <b>Жасұланбек Бахтияр")
 
 
 def test_stop_and_start_toggle_notifications():
@@ -257,17 +256,17 @@ def test_unknown_entry():
 
 
 def test_placeholders_are_not_teachers():
-    teachers = real_teachers(parse_entities(load("home.html"), "teacher"))
+    teachers = real_teachers(timetable().entities("teacher"))
     titles = {t.title for t in teachers}
-    assert {"Tyler Quinton", "Малика", "Еркебулан"} <= titles
-    assert not titles & {"Study Time 9A", "Sport Activity 2", "Вокал 2", "Драма 3"}
+    assert {"Quinton Tyler", "Еркебулан", "Яна Мустюкова"} <= titles
+    assert not titles & {"Study Time 9A", "Sport Activity 2", "Sprot Activity 3", "Драма 3"}
 
 
 def test_search_matches_parts_of_name():
-    teachers = real_teachers(parse_entities(load("home.html"), "teacher"))
+    teachers = real_teachers(timetable().entities("teacher"))
     assert [t.title for t in search_teachers(teachers, "яна")] == ["Яна Мустюкова"]
-    assert [t.title for t in search_teachers(teachers, "tyler q")] == ["Tyler Quinton"]
-    assert len(search_teachers(teachers, "адиль")) == 2
+    assert [t.title for t in search_teachers(teachers, "tyler q")] == ["Quinton Tyler"]
+    assert len(search_teachers(teachers, "нур")) == 4
 
 
 def test_next_lesson_button():
@@ -378,8 +377,8 @@ def test_group_admin_changes_class_from_settings():
     h.press("pick:class:9a")
     h.press("set:next")
     assert "Расписание какого класса" in texts(h.press("set:change"))[0]
-    h.press("pick:class:5")
-    assert (h.sub.slug, h.sub.next_lesson) == ("5", True)  # settings survive a class change
+    h.press("pick:class:5a")
+    assert (h.sub.slug, h.sub.next_lesson) == ("5a", True)  # settings survive a class change
 
 
 def test_group_upgraded_to_supergroup_keeps_its_class():

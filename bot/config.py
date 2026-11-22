@@ -24,7 +24,7 @@ def load_config() -> Config:
         raise SystemExit("BOT_TOKEN is not set. Copy .env.example to .env and fill it in.")
     return Config(
         bot_token=token,
-        site_url=os.getenv("SITE_URL", "https://edvilletimetable.pythonanywhere.com"),
+        site_url=os.getenv("SITE_URL", "https://edville-time.netlify.app"),
         db_path=Path(os.getenv("DB_PATH", "data/bot.sqlite3")),
         poll_interval=int(os.getenv("POLL_INTERVAL", "180")),
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Almaty")),

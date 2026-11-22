@@ -43,8 +43,8 @@ def test_next_lesson_after_each_lesson():
     s = schedule_9a()
     posts = due(sub(next_lesson=True), s, at(0, "09:00"), at(0, "10:00"))
     assert len(posts) == 2  # lessons 1 and 2 end at 09:10 and 09:55
-    assert "Всемирная история" in posts[0] and "Через 5 мин" in posts[0]
-    assert "Алгебра" in posts[1] and "Через 5 мин" in posts[1]
+    assert "2️⃣ <b>Алгебра</b>" in posts[0] and "Через 5 мин" in posts[0]  # a double lesson: periods 2 and 3
+    assert "3️⃣ <b>Алгебра</b>" in posts[1] and "Через 5 мин" in posts[1]
 
     [after_brunch] = due(sub(next_lesson=True), s, at(0, "10:30"), at(0, "10:45"))
     assert "Через 15 мин" in after_brunch  # lesson 3 ends 10:40, brunch, lesson 4 at 10:55

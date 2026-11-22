@@ -1,7 +1,7 @@
 # EdVille Schedule Bot
 
 A Telegram bot that shows the EdVille timetable from
-[edvilletimetable.pythonanywhere.com](https://edvilletimetable.pythonanywhere.com)
+[edville-time.netlify.app](https://edville-time.netlify.app)
 to students and teachers, and sends them the new timetable whenever theirs changes.
 
 ## What it does
@@ -11,7 +11,7 @@ to students and teachers, and sends them the new timetable whenever theirs chang
   - **Teachers** pick their name from a paged list (◀️ 1/3 ▶️) or type part of their
     surname to search. Search ignores case and Kazakh letters, so "кудайбергенова"
     finds "Құдайбергенова". The site's placeholder entries ("Study Time 9A",
-    "Sport Activity 2", "Вокал 2", "Драма 3", i.e. any name containing a digit) are hidden.
+    "Sport Activity 2", "Драма 3", i.e. any name containing a digit) are hidden.
   - Every list has a "⬅️ Назад" button that returns to the first question.
 - After the pick, the bot sends the week's timetable and shows a menu:
   **⏭ Следующий урок · 📅 Сегодня · ➡️ Завтра · 🗓 Неделя · 🔁 Сменить класс / Сменить учителя**.
@@ -83,13 +83,13 @@ Settings (in `.env`):
 | `POLL_INTERVAL` | `180`                                          | Seconds between change checks        |
 | `DB_PATH`       | `data/bot.sqlite3`                             | SQLite file with users and snapshots |
 | `TIMEZONE`      | `Asia/Almaty`                                  | "Today", "tomorrow" and post times   |
-| `SITE_URL`      | `https://edvilletimetable.pythonanywhere.com`  | Timetable site                       |
+| `SITE_URL`      | `https://edville-time.netlify.app`             | Timetable site                       |
 
 ## How it works
 
 ```
 bot/
-  edville.py    "API" for the timetable site: downloads pages, parses them into dataclasses
+  edville.py    "API" for the timetable site: downloads its data, lays out each class's and teacher's week
   storage.py    SQLite: which chat follows which timetable, and the last known version of each
   render.py     Telegram message formatting and the lesson-by-lesson diff
   watcher.py    background loop that detects changes and notifies subscribers
@@ -100,15 +100,25 @@ bot/
   __main__.py   wiring and startup
 ```
 
-**No JSON API on the site.** The site serves only HTML, so `bot/edville.py`
-reads the public pages (`/`, `/class/<slug>/`, `/teacher/<slug>/`). Class and
-teacher pages share the same layout, so one parser handles both. Everything
-else goes through `EdvilleClient`. If the site ever gets a JSON endpoint, only
-that file needs to change. If you control the Django app, adding a small JSON
-view would make the bot independent of the page layout.
+**Where the timetable comes from.** The site is a single page that draws the
+timetable in the browser from one JSON document with every lesson in the school.
+A copy of it is built into the page (`<script id="seed">`), and the live copy,
+which the timetable admins edit, is in a Firebase Realtime Database whose address
+the page names (`cloud.url`, read from `<cloud.url>/edv.json`). `bot/edville.py`
+downloads both the way a visitor's browser does and shows the same copy the page
+would. It lays out each week like the site's grid: lessons are numbered by bell
+period, a double lesson takes two periods, the meals come from the timetable (or
+the site's defaults), and each class's lunch takes the period of its lunch group.
+Everything else goes through `EdvilleClient`, so if the site changes again, only
+that file needs to.
 
-**Change detection.** The watcher downloads every followed timetable and compares
-it to the stored snapshot. A new version is announced only after it appears on
+Classes and teachers get ids made from their names (`11С` → `11c`, `Яна Мустюкова`
+→ `yana-mustyukova`). If a followed id disappears, e.g. because the site now spells
+a name in Latin letters, its followers are moved to the class or teacher with the
+same name.
+
+**Change detection.** Each check downloads the timetable once (it has every class
+and teacher in it) and compares each followed timetable to the stored snapshot. A new version is announced only after it appears on
 **two checks in a row**. Otherwise a timetable admin editing cells one at a time
 would send students a notification after every cell. With the default 3-minute
 interval, students hear about a change 3–6 minutes after the last edit. If the
@@ -126,11 +136,10 @@ not sent late.
 
 ## Notes on the site's data
 
-- Class (5) has a different bell schedule, so a teacher's "6 урок" can mean
-  12:25 for one class and 13:10 for (5). The bot shows each lesson with its own time.
-- Some teachers appear twice under different spellings: "Anuar Kabdulkak" /
-  "Ануар Қабдулқақ" and "Kuanyshuly Sapar" / "Куанышулы Сапар". In each pair only one
-  entry has most of the lessons, so this is best fixed on the site.
+- Lessons are numbered by bell period, like on the site, so there is a gap where
+  lunch is: classes in the first lunch group have no 6th lesson, the others no 7th.
+- When the bot switched from the old site (edvilletimetable.pythonanywhere.com), the
+  saved snapshots were dropped once, so the switch was not announced as a timetable change.
 
 ## Tests
 
@@ -139,7 +148,10 @@ not sent late.
 .venv/bin/python -m pytest
 ```
 
-The tests run offline against saved copies of the site's pages in `tests/fixtures/`.
-They cover the parser, formatting and diffs, the change watcher (settling, outages,
-muted and blocked users, teachers), the scheduled posts, the database upgrade, and the
-full student, teacher and group-chat conversations driven through aiogram's dispatcher.
+The tests run offline against a saved copy of the site's data in `tests/fixtures/site.json`
+(re-create it from the page's `<script id="seed">` if the site's format changes), and the
+download code against a fake site served on localhost.
+They cover the timetable layout, picking the copy a visitor sees, formatting and diffs, the
+change watcher (settling, outages, muted and blocked users, teachers, moved ids), the
+scheduled posts, the database upgrades, and the full student, teacher and group-chat
+conversations driven through aiogram's dispatcher.

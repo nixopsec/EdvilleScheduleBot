@@ -8,7 +8,7 @@ import logging
 from aiogram import Bot
 
 from .delivery import deliver
-from .edville import EdvilleClient, EdvilleError, Kind, Schedule
+from .edville import EdvilleClient, EdvilleError, Kind, NotFound, Schedule, Timetable
 from .keyboards import chat_menu
 from .render import pack, render_changes, render_week
 from .storage import Storage
@@ -36,16 +36,35 @@ class ScheduleWatcher:
             await asyncio.sleep(self.interval)
 
     async def check_all(self) -> None:
-        for kind, slug in self.db.watched():
-            await self.check(kind, slug)
-
-    async def check(self, kind: Kind, slug: str) -> None:
+        # One download has every class and teacher in it.
         try:
-            new = await self.edville.get_schedule(kind, slug, max_age=0)
+            timetable = await self.edville.timetable(max_age=0)
         except EdvilleError:
-            log.warning("could not fetch /%s/%s/", kind, slug, exc_info=True)
+            log.warning("could not fetch the timetable", exc_info=True)
             return
+        self.relink(timetable)
+        for kind, slug in self.db.watched():
+            try:
+                schedule = timetable.schedule(kind, slug)
+            except NotFound:
+                log.warning("%s %s is not on the site", kind, slug)
+                continue
+            await self.check(schedule)
 
+    def relink(self, timetable: Timetable) -> None:
+        """Followers of an id the site no longer has are moved to whoever has the
+        same name now (ids are made from names, so they change when the site
+        spells a name differently, e.g. in Latin letters)."""
+        for old in self.db.followed():
+            if timetable.entity(old.kind, old.slug):
+                continue
+            new = timetable.match(old.kind, old.title)
+            if new:
+                log.info("%s %s (%s) is now %s (%s)", old.kind, old.slug, old.title, new.slug, new.title)
+                self.db.relink(old.kind, old.slug, new)
+
+    async def check(self, new: Schedule) -> None:
+        kind, slug = new.kind, new.slug
         key = (kind, slug)
         old = self.db.get_snapshot(kind, slug)
         if old is None:
@@ -57,12 +76,12 @@ class ScheduleWatcher:
             return
         if self._pending.get(key) != fingerprint:
             self._pending[key] = fingerprint
-            log.info("/%s/%s/ changed, waiting for it to settle", kind, slug)
+            log.info("%s %s changed, waiting for it to settle", kind, slug)
             return
 
         del self._pending[key]
         self.db.save_snapshot(new)
-        log.info("/%s/%s/ changed, notifying subscribers", kind, slug)
+        log.info("%s %s changed, notifying subscribers", kind, slug)
         await self.notify(old, new)
 
     async def notify(self, old: Schedule, new: Schedule) -> None:

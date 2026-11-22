@@ -3,9 +3,10 @@ from datetime import time
 
 from bot.edville import Entity
 from bot.storage import Storage
+from tests.test_render import schedule_9a
 
 NINE_A = Entity("class", "9a", "9А")
-FIVE = Entity("class", "5", "(5)")
+FIVE = Entity("class", "5a", "5А")
 
 
 def test_database_from_before_the_settings_still_works(tmp_path):
@@ -46,4 +47,36 @@ def test_move_chat():
     db.subscribe(-2, NINE_A)
     db.subscribe(-1002, FIVE)
     db.move_chat(-2, -1002)
-    assert db.get_subscription(-2) is None and db.get_subscription(-1002).slug == "5"
+    assert db.get_subscription(-2) is None and db.get_subscription(-1002).slug == "5a"
+
+
+def test_snapshots_from_the_old_site_are_dropped_once(tmp_path):
+    path = tmp_path / "bot.sqlite3"
+    db = Storage(path)
+    db.subscribe(1, NINE_A)
+    db.save_snapshot(schedule_9a())
+    db.close()
+    old = sqlite3.connect(path)  # as an older version left it
+    old.execute("PRAGMA user_version = 0")
+    old.close()
+
+    db = Storage(path)
+    assert db.get_snapshot("class", "9a") is None
+    assert db.get_subscription(1).slug == "9a"
+    db.save_snapshot(schedule_9a())
+    db.close()
+    assert Storage(path).get_snapshot("class", "9a") == schedule_9a()  # only the first time
+
+
+def test_relink():
+    db = Storage(":memory:")
+    old = Entity("teacher", "kuanyshuly", "Куанышулы Сапар")
+    db.subscribe(1, old)
+    db.subscribe(2, NINE_A)
+    db.save_snapshot(schedule_9a())
+    assert set(db.followed()) == {old, NINE_A}
+
+    db.relink("teacher", "kuanyshuly", Entity("teacher", "kuanyshuly-sapar", "Kuanyshuly Sapar"))
+    assert (db.get_subscription(1).slug, db.get_subscription(1).title) == ("kuanyshuly-sapar", "Kuanyshuly Sapar")
+    assert set(db.watched()) == {("class", "9a"), ("teacher", "kuanyshuly-sapar")}
+    assert db.get_snapshot("class", "9a") is not None

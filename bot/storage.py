@@ -42,6 +42,13 @@ ADDED_COLUMNS = {
 }
 _SUBSCRIPTION = "chat_id, kind, slug, title, notify, daily, daily_time, next_lesson"
 
+# Bump this when snapshots saved by an older version can't be compared with new
+# ones. Older snapshots are then dropped and the watcher quietly saves fresh
+# ones, instead of announcing the difference as a timetable change.
+#   2: the site moved from edvilletimetable.pythonanywhere.com to
+#      edville-time.netlify.app, which numbers lessons by bell period.
+SNAPSHOT_VERSION = 2
+
 
 @dataclass(frozen=True)
 class Subscription:
@@ -78,6 +85,9 @@ class Storage:
             for name, definition in ADDED_COLUMNS.items():
                 if name not in existing:
                     self._db.execute(f"ALTER TABLE subscriptions ADD COLUMN {name} {definition}")
+            if self._db.execute("PRAGMA user_version").fetchone()[0] < SNAPSHOT_VERSION:
+                self._db.execute("DELETE FROM snapshots")
+                self._db.execute(f"PRAGMA user_version = {SNAPSHOT_VERSION}")
 
     def close(self) -> None:
         self._db.close()
@@ -136,6 +146,21 @@ class Storage:
         unmuting would produce a diff against a weeks-old version.
         """
         return [(r[0], r[1]) for r in self._db.execute("SELECT DISTINCT kind, slug FROM subscriptions")]
+
+    def followed(self) -> list[Entity]:
+        """Every timetable someone has selected, with the name it had then."""
+        rows = self._db.execute("SELECT DISTINCT kind, slug, title FROM subscriptions")
+        return [Entity(r["kind"], r["slug"], r["title"]) for r in rows]
+
+    def relink(self, kind: Kind, old_slug: str, entity: Entity) -> None:
+        """Move everyone following `old_slug` to `entity`, e.g. after the site
+        gave the same class or teacher a new id."""
+        with self._db:
+            self._db.execute(
+                "UPDATE subscriptions SET slug = ?, title = ? WHERE kind = ? AND slug = ?",
+                (entity.slug, entity.title, kind, old_slug),
+            )
+            self._db.execute("DELETE FROM snapshots WHERE kind = ? AND slug = ?", (kind, old_slug))
 
     def is_watched(self, kind: Kind, slug: str) -> bool:
         return self._db.execute(

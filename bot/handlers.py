@@ -205,7 +205,7 @@ async def _load(edville: EdvilleClient, db: Storage, sub: Subscription) -> tuple
     try:
         return await edville.get_schedule(sub.kind, sub.slug), ""
     except EdvilleError:
-        log.warning("could not load /%s/%s/", sub.kind, sub.slug, exc_info=True)
+        log.warning("could not load %s %s", sub.kind, sub.slug, exc_info=True)
         snapshot = db.get_snapshot(sub.kind, sub.slug)
         return (snapshot, SITE_DOWN) if snapshot else None
 
@@ -310,7 +310,7 @@ async def on_pick(
             return
         schedule = await edville.get_schedule(entity.kind, entity.slug)
     except EdvilleError:
-        log.exception("could not load /%s/%s/", kind, callback_data.slug)
+        log.exception("could not load %s %s", kind, callback_data.slug)
         await query.answer("Сайт с расписанием не отвечает, попробуйте ещё раз", show_alert=True)
         return
 

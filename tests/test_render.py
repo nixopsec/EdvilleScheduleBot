@@ -1,15 +1,12 @@
 from dataclasses import replace
-from pathlib import Path
 
-from bot.edville import Day, Schedule, parse_schedule
+from bot.edville import Day, Schedule
 from bot.render import MAX_MESSAGE, diff, pack, render_changes, render_day, render_next, render_week
-from tests.test_edville import at
-
-FIXTURES = Path(__file__).parent / "fixtures"
+from tests.test_edville import at, timetable
 
 
 def schedule_9a() -> Schedule:
-    return parse_schedule((FIXTURES / "class_9a.html").read_text(), "class", "9a")
+    return timetable().schedule("class", "9a")
 
 
 def edit_lesson(s: Schedule, day: int, num: int, **changes) -> Schedule:
@@ -39,7 +36,7 @@ def test_week_fits_in_one_message():
 def test_day_includes_breaks_and_teachers():
     s = schedule_9a()
     text = render_day(s, s.day(0))
-    assert "Завтрак" in text and "Бакытжан Турсынов" in text and "🔟" in text
+    assert "Завтрак" in text and "Обед · 13:10–13:50" in text and "Бакытжан Турсынов" in text and "🔟" in text
 
 
 def test_html_is_escaped():
@@ -80,23 +77,23 @@ def test_removed_and_added_lessons():
 
 
 def schedule_teacher() -> Schedule:
-    return parse_schedule((FIXTURES / "teacher_tyler-quinton.html").read_text(), "teacher", "tyler-quinton")
+    return timetable().schedule("teacher", "zhasulanbek-bakhtiyar")
 
 
 def test_teacher_views_show_classes():
     s = schedule_teacher()
     day = render_day(s, s.day(0))
-    assert day.startswith("📚 <b>Tyler Quinton · Понедельник</b>")
-    assert "класс 7А" in day
-    assert render_week(s)[0].startswith("🗓 <b>Tyler Quinton · расписание на неделю</b>")
+    assert day.startswith("📚 <b>Жасұланбек Бахтияр · Понедельник</b>")
+    assert "класс 11В" in day
+    assert render_week(s)[0].startswith("🗓 <b>Жасұланбек Бахтияр · расписание на неделю</b>")
 
 
 def test_teacher_class_change():
     old = schedule_teacher()
-    new = edit_lesson(old, 0, 2, meta="класс 9А")
+    new = edit_lesson(old, 0, 1, meta="класс 9А")
     text = render_changes(old, new)
-    assert "Tyler Quinton" in text
-    assert "🏫 <b>Пн, 2 урок</b>, Физика: класс 7А → класс 9А" in text
+    assert "Жасұланбек Бахтияр" in text
+    assert "🏫 <b>Пн, 1 урок</b>, Геометрия: класс 11В → класс 9А" in text
 
 
 def test_next_lesson_message():
@@ -108,7 +105,7 @@ def test_next_lesson_message():
 
     text = next_text(0, "10:43")
     assert text.startswith("⏭ <b>Следующий урок · Класс 9А</b>")
-    assert "4️⃣ <b>Алгебра</b>" in text and "10:55–11:35 · Жасұланбек Бахтияр" in text
+    assert "4️⃣ <b>История Казахстана</b>" in text and "10:55–11:35 · Дамир Иманов" in text
     assert text.endswith("⏳ Через 12 мин")
     assert next_text(0, "07:00").endswith("⏳ Через 1 ч 30 мин")
     assert next_text(0, "17:00").endswith("📅 Завтра")
