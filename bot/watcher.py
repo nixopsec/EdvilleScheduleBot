@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone, tzinfo
 
 from aiogram import Bot
 
@@ -12,16 +13,27 @@ from .edville import EdvilleClient, EdvilleError, Kind, NotFound, Schedule, Time
 from .keyboards import chat_menu
 from .render import pack, render_changes, render_week
 from .storage import Storage
+from .widgets import WidgetPost, use_widgets, week_posts
 
 log = logging.getLogger(__name__)
 
 
 class ScheduleWatcher:
-    def __init__(self, bot: Bot, edville: EdvilleClient, db: Storage, interval: int):
+    def __init__(
+        self,
+        bot: Bot,
+        edville: EdvilleClient,
+        db: Storage,
+        interval: int,
+        timezone: tzinfo = timezone.utc,
+        widgets: bool = False,
+    ):
         self.bot = bot
         self.edville = edville
         self.db = db
         self.interval = interval
+        self.timezone = timezone
+        self.widgets = widgets  # send the new timetable to private chats as a widget
         # A new version is only announced once it has been seen on two polls in
         # a row. The timetable admin edits cells one by one, and without this a
         # half-finished edit would send students several notifications.
@@ -85,7 +97,16 @@ class ScheduleWatcher:
         await self.notify(old, new)
 
     async def notify(self, old: Schedule, new: Schedule) -> None:
-        messages = pack([render_changes(old, new), *render_week(new)])
+        # The list of changes, then the new week: as a widget in private chats, otherwise
+        # packed into as few text messages as possible.
+        changes = render_changes(old, new)
+        texts = pack([changes, *render_week(new)])
+        with_widget = texts
+        if self.widgets:
+            week = week_posts(new, datetime.now(self.timezone), widgets=True)
+            if isinstance(week[0], WidgetPost):
+                with_widget = [changes, *week]
         for chat_id in self.db.subscribers(new.kind, new.slug):
-            await deliver(self.bot, self.db, chat_id, messages, chat_menu(chat_id, new.kind))
+            posts = with_widget if use_widgets(self.widgets, chat_id) else texts
+            await deliver(self.bot, self.db, chat_id, posts, chat_menu(chat_id, new.kind))
             await asyncio.sleep(0.05)  # stay well under Telegram's ~30 messages/second

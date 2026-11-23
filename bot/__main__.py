@@ -54,8 +54,10 @@ async def main() -> None:
         try:
             await bot.set_my_commands(COMMANDS)
             await bot.set_my_commands(GROUP_COMMANDS, scope=BotCommandScopeAllGroupChats())
-            tasks.append(asyncio.create_task(ScheduleWatcher(bot, edville, db, config.poll_interval).run()))
-            tasks.append(asyncio.create_task(Announcer(bot, db, config.timezone).run()))
+            watcher = ScheduleWatcher(bot, edville, db, config.poll_interval, config.timezone, config.widgets)
+            announcer = Announcer(bot, db, config.timezone, widgets=config.widgets)
+            tasks.append(asyncio.create_task(watcher.run()))
+            tasks.append(asyncio.create_task(announcer.run()))
             await dp.start_polling(bot)
         finally:
             for task in tasks:

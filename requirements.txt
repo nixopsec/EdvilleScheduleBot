@@ -1,3 +1,3 @@
-aiogram>=3.20,<4
+aiogram>=3.34,<4  # 3.34: Bot API 10.4 (sendWidget)
 python-dotenv>=1.0
 tzdata

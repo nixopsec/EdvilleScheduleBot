@@ -10,8 +10,9 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
-from aiogram.methods import EditMessageText, GetChatMember, GetMe, SendMessage
-from aiogram.types import ChatMemberMember, ChatMemberOwner, Message, Update, User
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import EditMessageText, GetChatMember, GetMe, SendMessage, SendWidget
+from aiogram.types import BotFullInfo, ChatMemberMember, ChatMemberOwner, Message, Update, User
 
 from bot import handlers
 from bot.config import Config
@@ -47,13 +48,19 @@ class RecordingSession(BaseSession):
         super().__init__()
         self.calls = []
         self.admin = True  # whether the user is an admin of the group chat
+        self.refuse_widgets = False  # answer sendWidget with an error, like an older Bot API server
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
         if isinstance(method, (SendMessage, EditMessageText)):
             return Message(message_id=1, date=datetime.now(), chat={"id": 1, "type": "private"}, text=method.text)
+        if isinstance(method, SendWidget):
+            if self.refuse_widgets:
+                raise TelegramBadRequest(method, "Bad Request: method not found")
+            widget = {"html": method.html}
+            return Message(message_id=1, date=datetime.now(), chat={"id": 1, "type": "private"}, widget=widget)
         if isinstance(method, GetMe):
-            return User(**BOT_USER)
+            return BotFullInfo.model_construct(**BOT_USER)
         if isinstance(method, GetChatMember):
             user = User(id=method.user_id, is_bot=False, first_name="Test")
             return ChatMemberOwner(user=user, is_anonymous=False) if self.admin else ChatMemberMember(user=user)
@@ -67,7 +74,7 @@ class RecordingSession(BaseSession):
 
 
 class Harness:
-    def __init__(self, group: bool = False):
+    def __init__(self, group: bool = False, widgets: bool = False):
         self.chat_id = next(CHAT_IDS)
         self.chat = {"id": self.chat_id, "type": "private"}
         if group:
@@ -78,7 +85,7 @@ class Harness:
         self.session = RecordingSession()
         self.bot = Bot("1:TEST", session=self.session, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         self.db = Storage(":memory:")
-        config = Config("1:TEST", "http://test", Path(":memory:"), 60, ZoneInfo("Asia/Almaty"))
+        config = Config("1:TEST", "http://test", Path(":memory:"), 60, ZoneInfo("Asia/Almaty"), widgets)
         DP.workflow_data.update(edville=FakeEdville(), db=self.db, config=config)
 
     def _feed(self, update: dict) -> list:
@@ -118,6 +125,10 @@ class Harness:
 
 def texts(calls) -> list[str]:
     return [c.text for c in calls if isinstance(c, (SendMessage, EditMessageText))]
+
+
+def widgets(calls) -> list[SendWidget]:
+    return [c for c in calls if isinstance(c, SendWidget)]
 
 
 def buttons(call) -> list[tuple[str, str]]:
@@ -387,3 +398,43 @@ def test_group_upgraded_to_supergroup_keeps_its_class():
     h.upgrade_to_supergroup(-1009)
     assert h.sub is None
     assert h.db.get_subscription(-1009).slug == "9a"
+
+
+# --- widgets ---
+
+
+def test_private_chat_gets_widgets():
+    h = Harness(widgets=True)
+    calls = h.press("pick:class:9a")
+    assert texts(calls)[0].startswith("✅ Класс 9А")
+    [week] = widgets(calls)
+    assert week.caption == "🗓 <b>Класс 9А · расписание на неделю</b>"
+    assert "📚 Класс 9А" in week.html and "🔁 Сменить класс" in menu(week)
+
+    for command, caption in [
+        ("/today", "📅 <b>Класс 9А · "),
+        ("➡️ Завтра", "📅 <b>Класс 9А · "),
+        ("🗓 Неделя", "🗓 <b>Класс 9А · расписание на неделю</b>"),
+        ("/next", "⏭ Следующий урок: <b>"),
+    ]:
+        calls = h.text(command)
+        [widget] = widgets(calls)
+        assert caption in widget.caption and texts(calls) == []
+        assert menu(widget)[0] == "⏭ Следующий урок"
+
+
+def test_groups_get_text_even_with_widgets_on():
+    h = Harness(group=True, widgets=True)
+    h.press("pick:class:9a")
+    for command in ("/today", "/next", "/tomorrow", "/week"):
+        calls = h.text(command)
+        assert widgets(calls) == [] and "Класс 9А" in texts(calls)[0]
+
+
+def test_refused_widget_is_replaced_by_text():
+    h = Harness(widgets=True)
+    h.press("pick:class:9a")
+    h.session.refuse_widgets = True
+    calls = h.text("/week")
+    assert [type(c) for c in calls if isinstance(c, (SendWidget, SendMessage))] == [SendWidget, SendMessage]
+    assert texts(calls)[0].startswith("🗓 <b>Класс 9А · расписание на неделю</b>")

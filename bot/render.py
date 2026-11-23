@@ -62,20 +62,24 @@ def _minutes(minutes: int) -> str:
     return " ".join(part for part in (f"{hours} ч" if hours else "", f"{minutes} мин" if minutes else "") if part)
 
 
+def when_next(day: Day, lesson: Lesson, now: datetime) -> str:
+    """When the lesson found by `Schedule.next_lesson` starts: "⏳ Через 12 мин" if
+    it's today, otherwise "📅 Завтра" or "📅 В понедельник"."""
+    if day.index == now.weekday() and lesson.start > now.time():
+        seconds = (lesson.start.hour * 60 + lesson.start.minute) * 60
+        seconds -= now.hour * 3600 + now.minute * 60 + now.second
+        return f"⏳ Через {_minutes(-(-seconds // 60))}"
+    if day.index == (now.weekday() + 1) % 7:
+        return "📅 Завтра"
+    return f"📅 {_ON_DAY[day.index]}"
+
+
 def render_next(schedule: Schedule, day: Day, lesson: Lesson, now: datetime, note: str = "") -> str:
     """The lesson found by `Schedule.next_lesson`, with when it starts."""
     lines = [note, ""] if note else []
     lines += [f"⏭ <b>Следующий урок · {_heading(schedule)}</b>", ""]
     lines += _lesson_lines(lesson)
-    lines.append("")
-    if day.index == now.weekday() and lesson.start > now.time():
-        seconds = (lesson.start.hour * 60 + lesson.start.minute) * 60
-        seconds -= now.hour * 3600 + now.minute * 60 + now.second
-        lines.append(f"⏳ Через {_minutes(-(-seconds // 60))}")
-    elif day.index == (now.weekday() + 1) % 7:
-        lines.append("📅 Завтра")
-    else:
-        lines.append(f"📅 {_ON_DAY[day.index]}")
+    lines += ["", when_next(day, lesson, now)]
     return "\n".join(lines)
 
 

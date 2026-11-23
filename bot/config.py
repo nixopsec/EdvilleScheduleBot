@@ -15,6 +15,7 @@ class Config:
     db_path: Path
     poll_interval: int
     timezone: ZoneInfo
+    widgets: bool  # show timetables as Bot API 10.4 HTML widgets in private chats
 
 
 def load_config() -> Config:
@@ -28,4 +29,5 @@ def load_config() -> Config:
         db_path=Path(os.getenv("DB_PATH", "data/bot.sqlite3")),
         poll_interval=int(os.getenv("POLL_INTERVAL", "180")),
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Almaty")),
+        widgets=os.getenv("WIDGETS", "1").strip().lower() not in ("0", "false", "no", "off"),
     )

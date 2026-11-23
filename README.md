@@ -54,6 +54,32 @@ no student/teacher question). After an admin picks one, it shows the `/settings`
 - When Telegram turns a group into a supergroup (the chat gets a new id), the bot
   moves the group's class and settings to the new chat.
 
+### Interactive timetable (HTML widgets)
+
+In a private chat the bot draws the timetable inside the message, using the HTML widgets
+of Bot API 10.4 (`sendWidget`):
+
+- **📅 Сегодня, ➡️ Завтра, 🗓 Неделя**, the timetable after a change and the daily post are
+  one widget with a tab per day (Пн–Пт). It opens on the day asked for (🗓 Неделя opens on
+  today), and a tap on another tab shows that day. Each lesson is a compact row: a number in
+  the subject's colour (the same colour for that subject every day), start and end time,
+  the subject, the teacher (or class) and a room chip. Breaks and meals sit between them.
+- A live line on top says what's happening today, e.g. "▶️ Сейчас **Алгебра** · ещё 12 мин"
+  with a progress bar, or "⏭ **Химия** в 13:55 · через 5 мин". Lessons that are over are
+  greyed out and the current one is highlighted. On another day's tab the line starts with
+  "Сегодня:", and tapping it goes back to today. It updates every 15 seconds by itself, using
+  the school's time zone, so it stays right whenever the message is looked at.
+- **⏭ Следующий урок** is a card with the lesson's colour, room and teacher, and a countdown
+  ("⏳ Через 12 мин") that turns into "▶️ Идёт · ещё 25 мин" with a progress bar once it starts.
+- Colours come from the user's Telegram theme, so it looks right in light and dark mode.
+- The caption under each widget ("📅 Класс 9А · Понедельник · 10 уроков, 08:30–16:55") is
+  what notifications and the chat list show.
+
+Telegram allows widgets only in private chats for now, so group chats keep getting the text
+messages. Widgets also can't be forwarded (Telegram protects them). If Telegram refuses a
+widget, or a timetable is too big for one, the bot sends the text version instead.
+Set `WIDGETS=0` to always send text.
+
 The bot replies in Russian, the same language as the site, and addresses everyone as "вы".
 
 ## Setup
@@ -86,6 +112,7 @@ Settings (in `.env`):
 | `DB_PATH`       | `data/bot.sqlite3`                             | SQLite file with users and snapshots |
 | `TIMEZONE`      | `Asia/Almaty`                                  | "Today", "tomorrow" and post times   |
 | `SITE_URL`      | `https://edville-time.netlify.app`             | Timetable site                       |
+| `WIDGETS`       | `1`                                            | `0` sends text instead of widgets    |
 
 ## How it works
 
@@ -94,9 +121,10 @@ bot/
   edville.py    "API" for the timetable site: downloads its data, lays out each class's and teacher's week
   storage.py    SQLite: which chat follows which timetable, and the last known version of each
   render.py     Telegram message formatting and the lesson-by-lesson diff
+  widgets.py    the timetable and next lesson as HTML widgets, with text as the fallback
   watcher.py    background loop that detects changes and notifies subscribers
   announcer.py  background loop that posts the day's timetable and the next lesson
-  delivery.py   sending messages nobody asked for; forgets chats that blocked the bot
+  delivery.py   sending a text or a widget; forgets chats that blocked the bot
   handlers.py   commands, buttons, pickers, teacher search, /settings, group admin checks
   keyboards.py  inline and reply keyboards
   __main__.py   wiring and startup
@@ -136,6 +164,20 @@ previous check, so each post goes out once. It reads the snapshots the watcher k
 so it downloads nothing. Posts that fall due while the bot is stopped are skipped,
 not sent late.
 
+**Widgets.** A widget is one HTML document (with inline CSS and JavaScript) that Telegram
+runs in a sandbox inside the message. `bot/widgets.py` builds it from the same `Schedule`
+as the text messages, with these limits from Telegram in mind:
+
+- at most 4096 bytes after zlib compression (32 KB raw). The busiest real timetable is about
+  3.4 KB, and anything bigger is sent as text;
+- at most 600 px high, and nothing scrolls, so each lesson is one fixed-height row. The
+  busiest day (10 lessons and 4 breaks) is about 555 px;
+- no network and only the device's clock, so the page carries the school's UTC offset and,
+  for the next lesson, its start and end times.
+
+The widget's text version goes with it, and `delivery.send` sends that text if
+`sendWidget` fails (an old Bot API server, for example). Widgets need aiogram 3.34 or newer.
+
 ## Notes on the site's data
 
 - Lessons are numbered by bell period, like on the site, so there is a gap where
@@ -160,6 +202,7 @@ The tests run offline against a saved copy of the site's data in `tests/fixtures
 download code against a fake site served on localhost. The saved copy predates rooms, so
 the room tests add rooms to a few lessons themselves.
 They cover the timetable layout, picking the copy a visitor sees, formatting and diffs, the
-change watcher (settling, outages, muted and blocked users, teachers, moved ids), the
-scheduled posts, the database upgrades, and the full student, teacher and group-chat
-conversations driven through aiogram's dispatcher.
+widgets (size limits, escaping, captions, the text fallback), the change watcher (settling,
+outages, muted and blocked users, teachers, moved ids), the scheduled posts, the database
+upgrades, and the full student, teacher and group-chat conversations driven through
+aiogram's dispatcher.

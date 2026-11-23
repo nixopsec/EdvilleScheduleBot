@@ -1,5 +1,6 @@
 import asyncio
 import copy
+from zoneinfo import ZoneInfo
 
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
@@ -39,7 +40,11 @@ class FakeEdville:
 class FakeBot:
     def __init__(self, blocked=()):
         self.sent: list[tuple[int, str]] = []
+        self.widgets: list[tuple[int, str]] = []  # (chat, caption)
         self.blocked = set(blocked)
+
+    async def send_widget(self, chat_id, html, caption, **kwargs):
+        self.widgets.append((chat_id, caption))
 
     async def send_message(self, chat_id, text, **kwargs):
         if chat_id in self.blocked:
@@ -47,11 +52,12 @@ class FakeBot:
         self.sent.append((chat_id, text))
 
 
-def make(blocked=()):
+def make(blocked=(), widgets=False):
     db = Storage(":memory:")
     site = FakeEdville()
     bot = FakeBot(blocked)
-    return ScheduleWatcher(bot, site, db, interval=60), db, site, bot
+    watcher = ScheduleWatcher(bot, site, db, interval=60, timezone=ZoneInfo("Asia/Almaty"), widgets=widgets)
+    return watcher, db, site, bot
 
 
 def poll(watcher):
@@ -177,3 +183,18 @@ def test_followers_of_a_name_that_is_gone_are_kept():
     poll(watcher)
     assert db.get_subscription(1).slug == "malika"
     assert bot.sent == []
+
+
+def test_private_chats_get_the_new_week_as_a_widget():
+    watcher, db, site, bot = make(widgets=True)
+    db.subscribe(1, NINE_A)
+    db.subscribe(-100, NINE_A)  # a group: Telegram shows no widgets there
+    poll(watcher)
+    site.edit(0, 4, "9А", subj="Геометрия")
+    poll(watcher)
+    poll(watcher)
+    [(chat, changes)] = [sent for sent in bot.sent if sent[0] == 1]
+    assert changes.startswith("🔔") and "Пн, 4 урок" in changes and changes.endswith("Новое расписание 👇")
+    assert bot.widgets == [(1, "🗓 <b>Класс 9А · расписание на неделю</b>")]
+    group = [text for chat, text in bot.sent if chat == -100]
+    assert len(group) == 1 and "Пн, 4 урок" in group[0] and "расписание на неделю" in group[0]  # packed text

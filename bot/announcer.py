@@ -12,15 +12,18 @@ from aiogram import Bot
 from .delivery import deliver
 from .edville import Schedule
 from .keyboards import chat_menu
-from .render import render_day, render_next
 from .storage import Storage, Subscription
+from .widgets import Post, day_posts, next_posts, use_widgets
 
 log = logging.getLogger(__name__)
 
 
-def due(sub: Subscription, schedule: Schedule, since: datetime, until: datetime) -> list[str]:
-    """The posts for `sub` that fall after `since` and no later than `until`, in order."""
-    posts: list[tuple[datetime, str]] = []
+def due(
+    sub: Subscription, schedule: Schedule, since: datetime, until: datetime, widgets: bool = False
+) -> list[Post]:
+    """The posts for `sub` that fall after `since` and no later than `until`, in order.
+    With `widgets`, each is a widget rather than text."""
+    posts: list[tuple[datetime, list[Post]]] = []
     date = since.date()
     while date <= until.date():
         day = schedule.day(date.weekday())
@@ -28,22 +31,23 @@ def due(sub: Subscription, schedule: Schedule, since: datetime, until: datetime)
             if sub.daily:
                 moment = datetime.combine(date, sub.daily_time, since.tzinfo)
                 if since < moment <= until:
-                    posts.append((moment, render_day(schedule, day)))
+                    posts.append((moment, day_posts(schedule, day, moment, widgets=widgets)))
             if sub.next_lesson:
                 for end in sorted({lesson.end for lesson in day.lessons if lesson.end}):
                     moment = datetime.combine(date, end, since.tzinfo)
                     if since < moment <= until and (found := schedule.next_lesson(moment)):
-                        posts.append((moment, render_next(schedule, *found, moment)))
+                        posts.append((moment, next_posts(schedule, *found, moment, widgets=widgets)))
         date += timedelta(days=1)
-    return [text for _, text in sorted(posts, key=lambda post: post[0])]
+    return [post for _, group in sorted(posts, key=lambda post: post[0]) for post in group]
 
 
 class Announcer:
-    def __init__(self, bot: Bot, db: Storage, timezone: tzinfo, interval: int = 20):
+    def __init__(self, bot: Bot, db: Storage, timezone: tzinfo, interval: int = 20, widgets: bool = False):
         self.bot = bot
         self.db = db
         self.timezone = timezone
         self.interval = interval
+        self.widgets = widgets  # send widgets to private chats
 
     async def run(self) -> None:
         # Each check covers the time since the previous one, so nothing is sent
@@ -65,6 +69,6 @@ class Announcer:
             schedule = self.db.get_snapshot(sub.kind, sub.slug)
             if schedule is None:
                 continue
-            posts = due(sub, schedule, since, until)
+            posts = due(sub, schedule, since, until, use_widgets(self.widgets, sub.chat_id))
             if posts:
                 await deliver(self.bot, self.db, sub.chat_id, posts, chat_menu(sub.chat_id, sub.kind))

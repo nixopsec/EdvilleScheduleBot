@@ -3,14 +3,15 @@ from __future__ import annotations
 import logging
 from datetime import datetime, time
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import JOIN_TRANSITION, ChatMemberUpdatedFilter, Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 
 from .config import Config
+from .delivery import send
 from .edville import Day, EdvilleClient, EdvilleError, Entity, Kind, Schedule
 from .keyboards import (
     BACK_TO_ROLE,
@@ -33,8 +34,9 @@ from .keyboards import (
     settings_menu,
     teacher_picker,
 )
-from .render import label, render_day, render_next, render_week
+from .render import label
 from .storage import Storage, Subscription
+from .widgets import Post, day_posts, next_posts, use_widgets, week_posts
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -136,6 +138,11 @@ def _chat_id(event: Message | CallbackQuery) -> int:
 
 def _in_group(event: Message | CallbackQuery) -> bool:
     return _chat_id(event) < 0
+
+
+async def _send(bot: Bot, chat_id: int, posts: list[Post], markup: ReplyKeyboardMarkup | None) -> None:
+    for post in posts:
+        await send(bot, chat_id, post, markup)
 
 
 async def _check_admin(event: Message | CallbackQuery) -> bool:
@@ -297,7 +304,7 @@ async def on_noop(query: CallbackQuery) -> None:
 
 @router.callback_query(Pick.filter())
 async def on_pick(
-    query: CallbackQuery, callback_data: Pick, edville: EdvilleClient, db: Storage, state: FSMContext
+    query: CallbackQuery, callback_data: Pick, edville: EdvilleClient, db: Storage, state: FSMContext, config: Config
 ) -> None:
     kind: Kind = "teacher" if callback_data.kind == "teacher" else "class"
     if not await _check_admin(query):
@@ -328,8 +335,9 @@ async def on_pick(
         await _reply(query, f"✅ Готово!\n\n{_settings_text(sub)}", settings_menu(sub))
         return
     await _reply(query, f"✅ {label(entity.kind, entity.title)}. Если расписание изменится, я пришлю новое.")
-    for text in render_week(schedule):
-        await query.bot.send_message(chat_id, text, reply_markup=main_menu(entity.kind))
+    now = datetime.now(config.timezone)
+    posts = week_posts(schedule, now, widgets=use_widgets(config.widgets, chat_id))
+    await _send(query.bot, chat_id, posts, main_menu(entity.kind))
 
 
 @router.message(Command("settings"))
@@ -387,7 +395,8 @@ async def _send_day(
     schedule, note = loaded
     menu = chat_menu(message.chat.id, sub.kind)
 
-    weekday = (datetime.now(config.timezone).weekday() + offset) % 7
+    now = datetime.now(config.timezone)
+    weekday = (now.weekday() + offset) % 7
     day = schedule.day(weekday)
     if day is None or not day.lessons:
         day = _next_school_day(schedule, weekday)
@@ -396,7 +405,8 @@ async def _send_day(
             return
         when = "Сегодня" if offset == 0 else "Завтра"
         note = "\n".join(filter(None, [note, f"{when} уроков нет 🎉 Ближайший учебный день:"]))
-    await message.answer(render_day(schedule, day, note), reply_markup=menu)
+    posts = day_posts(schedule, day, now, note, widgets=use_widgets(config.widgets, message.chat.id))
+    await _send(message.bot, message.chat.id, posts, menu)
 
 
 @router.message(Command("next"))
@@ -416,7 +426,8 @@ async def cmd_next(message: Message, edville: EdvilleClient, db: Storage, state:
     if found is None:
         await message.answer("В расписании пока нет уроков.", reply_markup=menu)
         return
-    await message.answer(render_next(schedule, *found, now, note), reply_markup=menu)
+    posts = next_posts(schedule, *found, now, note, widgets=use_widgets(config.widgets, message.chat.id))
+    await _send(message.bot, message.chat.id, posts, menu)
 
 
 @router.message(Command("today"))
@@ -435,7 +446,7 @@ async def cmd_tomorrow(
 
 @router.message(Command("week"))
 @router.message(F.text == BTN_WEEK)
-async def cmd_week(message: Message, edville: EdvilleClient, db: Storage, state: FSMContext) -> None:
+async def cmd_week(message: Message, edville: EdvilleClient, db: Storage, state: FSMContext, config: Config) -> None:
     sub = await _subscription(message, edville, db, state)
     if sub is None:
         return
@@ -444,10 +455,9 @@ async def cmd_week(message: Message, edville: EdvilleClient, db: Storage, state:
         await message.answer(LOAD_FAILED)
         return
     schedule, note = loaded
-    if note:
-        await message.answer(note)
-    for text in render_week(schedule):
-        await message.answer(text, reply_markup=chat_menu(message.chat.id, sub.kind))
+    now = datetime.now(config.timezone)
+    posts = week_posts(schedule, now, note, widgets=use_widgets(config.widgets, message.chat.id))
+    await _send(message.bot, message.chat.id, posts, chat_menu(message.chat.id, sub.kind))
 
 
 @router.message(Command("stop"))
