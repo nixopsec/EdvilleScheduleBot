@@ -15,7 +15,8 @@ to students and teachers, and sends them the new timetable whenever theirs chang
   - Every list has a "⬅️ Назад" button that returns to the first question.
 - After the pick, the bot sends the week's timetable and shows a menu:
   **⏭ Следующий урок · 📅 Сегодня · ➡️ Завтра · 🗓 Неделя · 🔁 Сменить класс / Сменить учителя**.
-  A student sees each lesson's teacher; a teacher sees each lesson's class.
+  A student sees each lesson's teacher; a teacher sees each lesson's class. Both see
+  the room ("каб. А206"), when the site gives one.
 - **⏭ Следующий урок** (or `/next`) shows the first lesson that starts after the current
   time, with a countdown ("⏳ Через 12 мин"). Breakfast, brunch, lunch and snack are
   skipped, a lesson already in progress doesn't count, and teachers' free periods are
@@ -23,7 +24,8 @@ to students and teachers, and sends them the new timetable whenever theirs chang
   ("📅 Завтра", "📅 В понедельник").
 - Every few minutes it checks each timetable that someone follows. When one changes,
   its followers get a list of what changed (e.g. `🔄 Пн, 3 урок: Алгебра → Геометрия`,
-  or `🏫 Пн, 2 урок, Физика: класс 7А → класс 9А` for a teacher), followed by the new week.
+  `🚪 Пн, 4 урок, История Казахстана: каб. А206 → каб. А302`, or
+  `🏫 Пн, 2 урок, Физика: класс 7А → класс 9А` for a teacher), followed by the new week.
 - `/change` starts over with the student/teacher question. `/stop` turns notifications
   off and `/start` turns them back on.
 - `/settings` turns on posts the bot sends by itself, each with a ✅ checkbox:
@@ -138,8 +140,13 @@ not sent late.
 
 - Lessons are numbered by bell period, like on the site, so there is a gap where
   lunch is: classes in the first lunch group have no 6th lesson, the others no 7th.
-- When the bot switched from the old site (edvilletimetable.pythonanywhere.com), the
-  saved snapshots were dropped once, so the switch was not announced as a timetable change.
+- Rooms come from each lesson's `room`. A lesson whose class is split between several
+  teachers has one room per teacher, in the teachers' order ("А208, А305, А304"). The
+  class sees all of them, and each teacher sees only their own. PE, walks and clubs
+  usually have no room (`""` or `"-"`), and then none is shown.
+- When the bot switched from the old site (edvilletimetable.pythonanywhere.com), and
+  again when it started showing rooms, the saved snapshots were dropped once. So
+  neither was announced as a timetable change.
 
 ## Tests
 
@@ -150,7 +157,8 @@ not sent late.
 
 The tests run offline against a saved copy of the site's data in `tests/fixtures/site.json`
 (re-create it from the page's `<script id="seed">` if the site's format changes), and the
-download code against a fake site served on localhost.
+download code against a fake site served on localhost. The saved copy predates rooms, so
+the room tests add rooms to a few lessons themselves.
 They cover the timetable layout, picking the copy a visitor sees, formatting and diffs, the
 change watcher (settling, outages, muted and blocked users, teachers, moved ids), the
 scheduled posts, the database upgrades, and the full student, teacher and group-chat

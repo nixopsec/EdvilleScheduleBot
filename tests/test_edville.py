@@ -145,6 +145,56 @@ def test_meals_set_by_the_timetable():
     assert breaks == [Break("🍲 Обед для всех", "12:00–12:30"), Break("🍽 Обед", "13:10–13:50")]
 
 
+def with_rooms() -> Timetable:
+    """The fixture was saved before the bot read rooms; these are as the site sets them."""
+    data = site_data()
+    rooms = {
+        ("История Казахстана", "9А"): "А206",
+        ("Физическая культура", "9А"): "-",  # the site's "no room"
+        ("English", "11А"): "А208,А305, А304",  # one room per teacher, in the teachers' order
+    }
+    for lesson in data["lessons"]:
+        if lesson["day"] == 0:
+            room = rooms.get((lesson["subj"], lesson["classes"][0]))
+            if room:
+                lesson["room"] = room
+    return Timetable(data)
+
+
+def test_rooms():
+    tt = with_rooms()
+    monday = tt.schedule("class", "9a").day(0)
+    assert monday.lessons[3] == Lesson(4, "10:55–11:35", "История Казахстана", "Дамир Иманов", "А206")
+    assert monday.lessons[0].room == ""  # "-"
+    assert monday.lessons[1].room == ""  # no room on the site at all
+
+    # Split into groups: the class sees every room, each teacher only their own.
+    assert {l.room for l in tt.schedule("class", "11a").day(0).lessons if l.subject == "English"} == {
+        "А208, А305, А304"
+    }
+    for slug, room in [("gregory-herne", "А208"), ("kuanyshuly-sapar", "А305"), ("kospanova-ayaulym", "А304")]:
+        english = [l for l in tt.schedule("teacher", slug).day(0).lessons if l.subject == "English"]
+        assert [(l.num, l.room) for l in english] == [(3, room), (4, room)]
+
+
+def test_rooms_that_dont_match_the_teachers_are_all_shown():
+    data = site_data()
+    english = next(l for l in data["lessons"] if l["day"] == 0 and l["subj"] == "English" and "11А" in l["classes"])
+    english["room"] = "А208"  # one room for three teachers
+    s = Timetable(data).schedule("teacher", "kospanova-ayaulym")
+    assert {l.room for l in s.day(0).lessons if l.subject == "English"} == {"А208"}
+
+
+def test_snapshot_saved_before_rooms():
+    s = with_rooms().schedule("class", "9a")
+    data = s.to_dict()
+    for day in data["days"]:
+        for item in day["items"]:
+            item.pop("room", None)
+    old = Schedule.from_dict(data)
+    assert old.day(0).lessons[3].room == "" and old.fingerprint() != s.fingerprint()
+
+
 @pytest.mark.parametrize(
     "data",
     [{}, {"lessons": []}, {"lessons": [{"day": "Пн", "slot": 1, "subj": "x"}]}, {"lessons": "x"}],

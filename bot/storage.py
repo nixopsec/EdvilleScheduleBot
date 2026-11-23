@@ -47,7 +47,9 @@ _SUBSCRIPTION = "chat_id, kind, slug, title, notify, daily, daily_time, next_les
 # ones, instead of announcing the difference as a timetable change.
 #   2: the site moved from edvilletimetable.pythonanywhere.com to
 #      edville-time.netlify.app, which numbers lessons by bell period.
-SNAPSHOT_VERSION = 2
+#   3: lessons have rooms; older snapshots have none, so every lesson would
+#      look like it got a new room.
+SNAPSHOT_VERSION = 3
 
 
 @dataclass(frozen=True)

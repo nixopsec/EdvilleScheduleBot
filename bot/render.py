@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
-from html import escape
+from html import escape, unescape
 
 from .edville import DAY_NAMES, Break, Day, Kind, Lesson, Schedule
 
@@ -44,9 +45,13 @@ def render_day(schedule: Schedule, day: Day, note: str = "") -> str:
     return "\n".join(lines).strip()
 
 
+def _room(room: str) -> str:
+    return f"каб. {escape(room)}" if room else ""
+
+
 def _lesson_lines(lesson: Lesson) -> list[str]:
     lines = [f"{_num(lesson.num)} <b>{escape(lesson.subject)}</b>"]
-    details = " · ".join(x for x in (lesson.time, escape(lesson.meta)) if x)
+    details = " · ".join(x for x in (lesson.time, escape(lesson.meta), _room(lesson.room)) if x)
     if details:
         lines.append(f"      {details}")
     return lines
@@ -84,18 +89,25 @@ def render_week(schedule: Schedule) -> list[str]:
         for lesson in day.lessons:
             start = lesson.time.split("–")[0]
             line = f"<code>{lesson.num:>2}</code> {start} <b>{escape(lesson.subject)}</b>"
-            if lesson.meta:
-                line += f" — {escape(lesson.meta)}"
+            details = " · ".join(x for x in (escape(lesson.meta), _room(lesson.room)) if x)
+            if details:
+                line += f" — {details}"
             lines.append(line)
         blocks.append("\n".join(lines))
     return pack(blocks)
+
+
+def _length(text: str) -> int:
+    """How long Telegram counts a message: after parsing the HTML, so tags don't
+    count and "&lt;" is one character, in UTF-16 units (an emoji can be two)."""
+    return len(unescape(re.sub(r"<[^>]*>", "", text)).encode("utf-16-le")) // 2
 
 
 def pack(blocks: list[str], sep: str = "\n\n") -> list[str]:
     """Join blocks into messages that fit Telegram's length limit."""
     messages: list[str] = []
     for block in blocks:
-        if messages and len(messages[-1]) + len(sep) + len(block) <= MAX_MESSAGE:
+        if messages and _length(messages[-1] + sep + block) <= MAX_MESSAGE:
             messages[-1] += sep + block
         else:
             messages.append(block[:MAX_MESSAGE])
@@ -121,7 +133,7 @@ def _slots(day: Day | None) -> dict[int, tuple[Lesson, ...]]:
 
 
 def _key(lessons: tuple[Lesson, ...]) -> tuple:
-    return tuple((l.subject, l.meta, l.time) for l in lessons)
+    return tuple((l.subject, l.meta, l.time, l.room) for l in lessons)
 
 
 def diff(old: Schedule, new: Schedule) -> list[Change]:
@@ -137,9 +149,11 @@ def diff(old: Schedule, new: Schedule) -> list[Change]:
 
 
 def _describe(lessons: tuple[Lesson, ...]) -> str:
-    return " / ".join(
-        f"{escape(l.subject)} ({escape(l.meta)})" if l.meta else escape(l.subject) for l in lessons
-    )
+    parts = []
+    for l in lessons:
+        details = " · ".join(x for x in (escape(l.meta), _room(l.room)) if x)
+        parts.append(f"{escape(l.subject)} ({details})" if details else escape(l.subject))
+    return " / ".join(parts)
 
 
 def _render_change(c: Change, kind: Kind) -> str:
@@ -150,6 +164,9 @@ def _render_change(c: Change, kind: Kind) -> str:
         return f"➖ {where}: <s>{_describe(c.old)}</s> — урока нет"
     if len(c.old) == len(c.new) == 1:
         o, n = c.old[0], c.new[0]
+        if (o.subject, o.meta, o.time) == (n.subject, n.meta, n.time):
+            before, after = (_room(l.room) or "кабинет не указан" for l in (o, n))
+            return f"🚪 {where}, {escape(n.subject)}: {before} → {after}"
         if o.subject == n.subject and o.meta == n.meta:
             return f"🕒 {where}, {escape(n.subject)}: {o.time} → {n.time}"
         if o.subject == n.subject:

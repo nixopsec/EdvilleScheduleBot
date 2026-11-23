@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from bot.edville import Day, Schedule
 from bot.render import MAX_MESSAGE, diff, pack, render_changes, render_day, render_next, render_week
-from tests.test_edville import at, timetable
+from tests.test_edville import at, timetable, with_rooms
 
 
 def schedule_9a() -> Schedule:
@@ -50,6 +50,13 @@ def test_pack_respects_limit():
     assert all(len(m) <= MAX_MESSAGE for m in messages)
 
 
+def test_pack_counts_like_telegram():
+    # Tags and entities count as Telegram sees them after parsing: "<b>x</b>" is 1,
+    # "&amp;" is 1, and an emoji outside the BMP is 2.
+    assert len(pack(["<b>" + "x" * 2000 + "</b>", "<code>" + "&amp;" * 2094 + "</code>"])) == 1
+    assert len(pack(["x" * 2000, "📚" * 1048])) == 2
+
+
 def test_no_changes():
     assert diff(schedule_9a(), schedule_9a()) == []
 
@@ -94,6 +101,30 @@ def test_teacher_class_change():
     text = render_changes(old, new)
     assert "Жасұланбек Бахтияр" in text
     assert "🏫 <b>Пн, 1 урок</b>, Геометрия: класс 11В → класс 9А" in text
+
+
+def test_rooms_are_shown():
+    s = with_rooms().schedule("class", "9a")
+    assert "4️⃣ <b>История Казахстана</b>\n      10:55–11:35 · Дамир Иманов · каб. А206" in render_day(s, s.day(0))
+    week = render_week(s)[0]
+    assert "<code> 4</code> 10:55 <b>История Казахстана</b> — Дамир Иманов · каб. А206" in week
+    assert "<code> 1</code> 08:30 <b>Физическая культура</b> — Рахат Кенесбеков\n" in week  # no room
+    now = at(0, "10:43")
+    assert "10:55–11:35 · Дамир Иманов · каб. А206" in render_next(s, *s.next_lesson(now), now)
+
+    teacher = with_rooms().schedule("teacher", "gregory-herne")
+    assert "English</b> — классы 11А, 11В, 11С · каб. А208" in render_week(teacher)[0]
+
+
+def test_room_change():
+    old = with_rooms().schedule("class", "9a")
+    moved = edit_lesson(old, 0, 4, room="А302")
+    assert "🚪 <b>Пн, 4 урок</b>, История Казахстана: каб. А206 → каб. А302" in render_changes(old, moved)
+    assert "🚪 <b>Пн, 8 урок</b>, Химия: кабинет не указан → каб. А209" in render_changes(
+        old, edit_lesson(old, 0, 8, room="А209")
+    )
+    added = render_changes(drop_lesson(old, 0, 4), old)
+    assert "➕ <b>Пн, 4 урок</b>: История Казахстана (Дамир Иманов · каб. А206)" in added
 
 
 def test_next_lesson_message():

@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import time
 
+import pytest
+
 from bot.edville import Entity
 from bot.storage import Storage
 from tests.test_render import schedule_9a
@@ -50,14 +52,15 @@ def test_move_chat():
     assert db.get_subscription(-2) is None and db.get_subscription(-1002).slug == "5a"
 
 
-def test_snapshots_from_the_old_site_are_dropped_once(tmp_path):
+@pytest.mark.parametrize("version", [0, 2])  # from the old site; from before rooms
+def test_older_snapshots_are_dropped_once(tmp_path, version):
     path = tmp_path / "bot.sqlite3"
     db = Storage(path)
     db.subscribe(1, NINE_A)
     db.save_snapshot(schedule_9a())
     db.close()
     old = sqlite3.connect(path)  # as an older version left it
-    old.execute("PRAGMA user_version = 0")
+    old.execute(f"PRAGMA user_version = {version}")
     old.close()
 
     db = Storage(path)

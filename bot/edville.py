@@ -74,6 +74,7 @@ class Lesson:
     time: str
     subject: str
     meta: str  # the teachers on a class's timetable, the class on a teacher's
+    room: str = ""  # "А206", "Б202, Б204" for a class split into groups, "" if the site gives none
 
     @property
     def start(self) -> dtime | None:
@@ -202,6 +203,12 @@ def _norm_time(text: object) -> str:
     return f"{m.group(1)}–{m.group(2)}" if m else ""
 
 
+def _rooms(text: object) -> tuple[str, ...]:
+    """A lesson's rooms. The site keeps them in one string, "Б202, Б204" when the
+    class is split into groups; "" or "-" means no room (PE, walks, clubs)."""
+    return tuple(room for room in (_clean(r) for r in str(text or "").split(",")) if re.search(r"\w", room))
+
+
 def _entities(kind: Kind, names: set[str]) -> list[Entity]:
     entities, taken = [], set()
     for name in sorted(names, key=_order):
@@ -227,6 +234,15 @@ class _Entry:
     subject: str
     classes: tuple[str, ...]
     teachers: tuple[str, ...]
+    rooms: tuple[str, ...]
+
+    def room(self, kind: Kind, name: str) -> str:
+        """Where `name` has this lesson. When several teachers share a lesson, the
+        site gives each of them a room, in the same order as the teachers, so a
+        teacher sees only their own room and a class sees all of them."""
+        if kind == "teacher" and len(self.rooms) == len(self.teachers) > 1:
+            return self.rooms[self.teachers.index(name)]
+        return ", ".join(self.rooms)
 
 
 class Timetable:
@@ -234,7 +250,7 @@ class Timetable:
 
     The parts of the site's data this reads:
 
-    - `lessons`: `{day, slot, len, subj, classes, teachers}`;
+    - `lessons`: `{day, slot, len, subj, classes, teachers, room}`;
     - `bells`: the time of each period, `{"1": "08:30–09:10", ...}`;
     - `lunch`: each class's lunch group (1 or 2). Lunch takes the place of period
       `cfg.l1` or `cfg.l2`, at `lunchT["1"]` or `lunchT["2"]`; `cfg.max` is the
@@ -254,6 +270,7 @@ class Timetable:
                     subject=_clean(raw["subj"]),
                     classes=tuple(_clean(c) for c in raw.get("classes") or ()),
                     teachers=tuple(_clean(t) for t in raw.get("teachers") or ()),
+                    rooms=_rooms(raw.get("room")),
                 )
                 for raw in state["lessons"]
             ]
@@ -308,11 +325,14 @@ class Timetable:
         mine = [e for e in self._lessons if name in (e.classes if kind == "class" else e.teachers)]
         lunch = self._lunch[self._lunch_group.get(name, 1)] if kind == "class" else None
         days = tuple(
-            Day(index, self._day(kind, [e for e in mine if e.day == index], lunch)) for index in range(SCHOOL_DAYS)
+            Day(index, self._day(kind, name, [e for e in mine if e.day == index], lunch))
+            for index in range(SCHOOL_DAYS)
         )
         return Schedule(kind, entity.slug, entity.title, days)
 
-    def _day(self, kind: Kind, entries: list[_Entry], lunch: tuple[int, str] | None) -> tuple[Lesson | Break, ...]:
+    def _day(
+        self, kind: Kind, name: str, entries: list[_Entry], lunch: tuple[int, str] | None
+    ) -> tuple[Lesson | Break, ...]:
         """One day, laid out like a column of the site's grid: meals and the
         class's lunch in between the periods."""
         if not entries:
@@ -320,14 +340,17 @@ class Timetable:
         periods: dict[int, list[Lesson]] = {}
         for e in entries:
             meta = ", ".join(e.teachers) if kind == "class" else _classes(e.classes)
+            room = e.room(kind, name)
             for period in range(e.slot, e.slot + e.length):  # a double lesson takes two periods
-                periods.setdefault(period, []).append(Lesson(period, self._bells.get(period, ""), e.subject, meta))
+                periods.setdefault(period, []).append(
+                    Lesson(period, self._bells.get(period, ""), e.subject, meta, room)
+                )
 
         items: list[Lesson | Break] = self._meals_after(0)
         for period in range(1, max(self._periods, *periods) + 1):
             if lunch and period == lunch[0]:
                 items.append(Break(LUNCH, lunch[1]))
-            items += sorted(periods.get(period, ()), key=lambda l: (l.subject, l.meta))
+            items += sorted(periods.get(period, ()), key=lambda l: (l.subject, l.meta, l.room))
             items += self._meals_after(period)
         return tuple(items)
 
