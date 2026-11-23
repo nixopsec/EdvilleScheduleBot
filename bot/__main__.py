@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from dataclasses import replace
 
+import aiogram
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -43,6 +45,14 @@ async def main() -> None:
     config = load_config()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+    if config.widgets and not hasattr(Bot, "send_widget"):
+        # An aiogram older than 3.34 (Bot API 10.4) can't send widgets at all.
+        logging.warning(
+            "aiogram %s can't send widgets, so timetables go out as text. To get widgets, run "
+            "`pip install -r requirements.txt` (aiogram 3.34+ needs Python 3.11+) and restart.",
+            aiogram.__version__,
+        )
+        config = replace(config, widgets=False)
     config.db_path.parent.mkdir(parents=True, exist_ok=True)
     db = Storage(config.db_path)
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
