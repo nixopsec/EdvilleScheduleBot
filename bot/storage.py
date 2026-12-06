@@ -54,7 +54,9 @@ _SUBSCRIPTION = "chat_id, kind, slug, title, notify, daily, daily_time, next_les
 #      look like it got a new room.
 #   4: a class's lessons after lunch are numbered without it (the 7th bell
 #      period became the 6th lesson), and snapshots keep the bell times.
-SNAPSHOT_VERSION = 4
+#   6: lunch is listed again, after version 5 briefly left it out; either
+#      kind of snapshot would look like a change.
+SNAPSHOT_VERSION = 6
 
 
 @dataclass(frozen=True)

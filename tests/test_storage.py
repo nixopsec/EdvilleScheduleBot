@@ -73,7 +73,7 @@ def test_move_chat():
     assert db.get_subscription(-2) is None and db.get_subscription(-1002).slug == "5a"
 
 
-@pytest.mark.parametrize("version", [0, 2, 3])  # the old site; before rooms; before lunch was left out of the numbers
+@pytest.mark.parametrize("version", [0, 2, 3, 4, 5])  # the old site; before rooms; lunch numbered; lunch listed or not
 def test_older_snapshots_are_dropped_once(tmp_path, version):
     path = tmp_path / "bot.sqlite3"
     db = Storage(path)
