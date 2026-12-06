@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, time
+from html import escape
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -13,6 +14,7 @@ from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup
 from .config import Config
 from .delivery import send
 from .edville import Day, EdvilleClient, EdvilleError, Entity, Kind, Schedule
+from .electives import Course, chosen, offered, personalize
 from .keyboards import (
     BACK_TO_ROLE,
     BTN_CHANGE,
@@ -20,14 +22,17 @@ from .keyboards import (
     BTN_TODAY,
     BTN_TOMORROW,
     BTN_WEEK,
+    ELECTIVES_DONE,
     NOOP,
     TEACHERS_PER_PAGE,
+    Elective,
     Pick,
     Role,
     Setting,
     TeacherPage,
     chat_menu,
     class_picker,
+    electives_picker,
     entity_picker,
     main_menu,
     role_picker,
@@ -48,6 +53,7 @@ HELP = (
     "/tomorrow — на завтра\n"
     "/week — на всю неделю\n"
     "/settings — присылать расписание на день и следующий урок автоматически\n"
+    "/electives — отметить свои элективы и AP, чтобы они были в расписании\n"
     "/change — выбрать другой класс или учителя\n"
     "/stop — не присылать изменения\n"
     "/start — включить их снова\n\n"
@@ -79,6 +85,8 @@ SETTINGS = (
     "🔔 новое расписание — когда его поменяют на сайте.\n\n"
     "/today и /next работают всегда."
 )
+PICKED = "✅ {label}. Если расписание изменится, я пришлю новое."
+ELECTIVES_IN_GROUP = "Элективы у каждого свои, поэтому их отмечают в личном чате со мной."
 
 
 class Picking(StatesGroup):
@@ -207,14 +215,27 @@ def _settings_text(sub: Subscription) -> str:
     return SETTINGS.format(label=label(sub.kind, sub.title))
 
 
+def _courses(chat_id: int, sub: Subscription) -> list[Course]:
+    """The electives a chat can pick: a student's own chat, for a class that has electives."""
+    return offered(sub.title) if chat_id > 0 and sub.kind == "class" else []
+
+
+def _settings_menu(chat_id: int, sub: Subscription) -> InlineKeyboardMarkup:
+    return settings_menu(sub, electives=bool(_courses(chat_id, sub)))
+
+
 async def _load(edville: EdvilleClient, db: Storage, sub: Subscription) -> tuple[Schedule, str] | None:
-    """The current timetable, or the stored copy (with a warning) if the site is down."""
+    """The current timetable with the student's electives in it, or the stored copy
+    (with a warning) if the site is down."""
     try:
-        return await edville.get_schedule(sub.kind, sub.slug), ""
+        schedule, note = await edville.get_schedule(sub.kind, sub.slug), ""
     except EdvilleError:
         log.warning("could not load %s %s", sub.kind, sub.slug, exc_info=True)
         snapshot = db.get_snapshot(sub.kind, sub.slug)
-        return (snapshot, SITE_DOWN) if snapshot else None
+        if snapshot is None:
+            return None
+        schedule, note = snapshot, SITE_DOWN
+    return personalize(schedule, sub.electives), note
 
 
 def _next_school_day(schedule: Schedule, after: int) -> Day | None:
@@ -235,7 +256,7 @@ async def cmd_start(message: Message, edville: EdvilleClient, db: Storage, state
         await ask_role(message, state, edville, intro=GREETING)
         return
     if _in_group(message):
-        await message.answer(_settings_text(sub), reply_markup=settings_menu(sub))
+        await message.answer(_settings_text(sub), reply_markup=_settings_menu(message.chat.id, sub))
         return
     await state.clear()
     db.set_notify(message.chat.id, True)
@@ -330,13 +351,18 @@ async def on_pick(
         # any) may be outdated; start comparing from what the user sees now.
         db.save_snapshot(schedule)
 
+    sub = db.get_subscription(chat_id)
     if _in_group(query):
-        sub = db.get_subscription(chat_id)
-        await _reply(query, f"✅ Готово!\n\n{_settings_text(sub)}", settings_menu(sub))
+        await _reply(query, f"✅ Готово!\n\n{_settings_text(sub)}", _settings_menu(chat_id, sub))
         return
-    await _reply(query, f"✅ {label(entity.kind, entity.title)}. Если расписание изменится, я пришлю новое.")
+    picked = PICKED.format(label=label(entity.kind, entity.title))
+    if _courses(chat_id, sub):
+        # Ask before showing the week, so that the week already has their electives in it.
+        await _ask_electives(query, sub, intro=picked)
+        return
+    await _reply(query, picked)
     now = datetime.now(config.timezone)
-    posts = week_posts(schedule, now, widgets=use_widgets(config.widgets, chat_id))
+    posts = week_posts(personalize(schedule, sub.electives), now, widgets=use_widgets(config.widgets, chat_id))
     await _send(query.bot, chat_id, posts, main_menu(entity.kind))
 
 
@@ -344,7 +370,7 @@ async def on_pick(
 async def cmd_settings(message: Message, edville: EdvilleClient, db: Storage, state: FSMContext) -> None:
     sub = await _subscription(message, edville, db, state)
     if sub is not None:
-        await message.answer(_settings_text(sub), reply_markup=settings_menu(sub))
+        await message.answer(_settings_text(sub), reply_markup=_settings_menu(message.chat.id, sub))
 
 
 def _shift(at: time, minutes: int) -> time:
@@ -367,6 +393,9 @@ async def on_setting(
     if action == "change":
         await ask_role(query, state, edville)
         return
+    if action == "electives":
+        await _ask_electives(query, sub)
+        return
     if action == "daily":
         db.set_daily(chat_id, not sub.daily, sub.daily_time)
     elif action in ("earlier", "later"):
@@ -376,7 +405,103 @@ async def on_setting(
     elif action == "changes":
         db.set_notify(chat_id, not sub.notify)
     sub = db.get_subscription(chat_id)
-    await _reply(query, _settings_text(sub), settings_menu(sub))
+    await _reply(query, _settings_text(sub), _settings_menu(chat_id, sub))
+
+
+# --- electives ---------------------------------------------------------------------
+
+
+def _electives_text(sub: Subscription, courses: list[Course]) -> str:
+    ap = any(c.id.startswith("ap-") for c in courses)
+    return (
+        f"🎯 <b>Элективы · {label(sub.kind, sub.title)}</b>\n\n"
+        f"Отметьте свои {'элективы и AP-курсы' if ap else 'элективы'}: в расписании они будут "
+        "в своё время вместо общего урока «Элективы»"
+        f"{' (AP после уроков — вместо Study Time или кружка)' if ap else ''}. "
+        "Где ничего не отмечено, расписание останется как на сайте."
+    )
+
+
+async def _ask_electives(event: Message | CallbackQuery, sub: Subscription, intro: str = "") -> None:
+    """The electives the student's class has, with checkboxes."""
+    chat_id = _chat_id(event)
+    if _in_group(event):
+        await _fail(event, ELECTIVES_IN_GROUP)
+        return
+    if sub.kind != "class":
+        await _fail(event, "Элективы отмечают ученики в расписании своего класса.")
+        return
+    courses = _courses(chat_id, sub)
+    if not courses:
+        await _fail(event, f"У класса {escape(sub.title)} элективов нет.")
+        return
+    text = _electives_text(sub, courses)
+    picked = {c.id for c in chosen(sub.title, sub.electives)}
+    await _reply(event, f"{intro}\n\n{text}" if intro else text, electives_picker(courses, picked))
+
+
+@router.message(Command("electives"))
+async def cmd_electives(message: Message, edville: EdvilleClient, db: Storage, state: FSMContext) -> None:
+    if _in_group(message):
+        await message.answer(ELECTIVES_IN_GROUP)
+        return
+    sub = await _subscription(message, edville, db, state)
+    if sub is not None:
+        await _ask_electives(message, sub)
+
+
+@router.callback_query(Elective.filter())
+async def on_elective(
+    query: CallbackQuery, callback_data: Elective, edville: EdvilleClient, db: Storage, config: Config
+) -> None:
+    chat_id = query.message.chat.id
+    sub = db.get_subscription(chat_id)
+    courses = _courses(chat_id, sub) if sub else []
+    if not courses:
+        await query.answer("Сначала выберите свой класс: /start", show_alert=True)
+        return
+    if callback_data.course == ELECTIVES_DONE:
+        await _electives_done(query, sub, edville, db, config)
+        return
+    if callback_data.course not in {c.id for c in courses}:
+        await query.answer("У вашего класса нет такого электива", show_alert=True)
+        return
+    # Ticks from another class (before /change) are dropped here.
+    picked = {c.id for c in chosen(sub.title, sub.electives)} ^ {callback_data.course}
+    db.set_electives(chat_id, picked)
+    await query.answer()
+    markup = electives_picker(courses, picked)
+    if isinstance(query.message, Message):
+        try:
+            await query.message.edit_reply_markup(reply_markup=markup)
+            return
+        except TelegramBadRequest as e:
+            if "not modified" in str(e):
+                return
+    # Too old to edit; send the list again.
+    await query.bot.send_message(chat_id, _electives_text(sub, courses), reply_markup=markup)
+
+
+async def _electives_done(
+    query: CallbackQuery, sub: Subscription, edville: EdvilleClient, db: Storage, config: Config
+) -> None:
+    """Say what was picked, then show the week with it."""
+    picked = chosen(sub.title, sub.electives)
+    if picked:
+        names = ", ".join(f"<b>{escape(c.name)}</b> ({c.days})" for c in picked)
+        text = f"🎯 Ваши элективы: {names}.\nОни уже в расписании 👇 Изменить: /electives"
+    else:
+        text = "Элективы не отмечены, показываю расписание как на сайте. Отметить: /electives"
+    await _reply(query, text)
+    chat_id = query.message.chat.id
+    loaded = await _load(edville, db, sub)
+    if loaded is None:
+        await query.bot.send_message(chat_id, LOAD_FAILED, reply_markup=main_menu(sub.kind))
+        return
+    schedule, note = loaded
+    now = datetime.now(config.timezone)
+    posts = week_posts(schedule, now, note, widgets=use_widgets(config.widgets, chat_id))
+    await _send(query.bot, chat_id, posts, main_menu(sub.kind))
 
 
 # --- showing the timetable ----------------------------------------------------------

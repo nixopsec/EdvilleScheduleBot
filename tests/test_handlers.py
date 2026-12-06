@@ -11,7 +11,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.methods import EditMessageText, GetChatMember, GetMe, SendMessage, SendWidget
+from aiogram.methods import EditMessageReplyMarkup, EditMessageText, GetChatMember, GetMe, SendMessage, SendWidget
 from aiogram.types import BotFullInfo, ChatMemberMember, ChatMemberOwner, Message, Update, User
 
 from bot import handlers
@@ -99,8 +99,9 @@ class Harness:
         message = {"message_id": next(self.ids), "date": 0, "chat": self.chat, "from": self.user, "text": text}
         return self._feed({"message": {**message, "entities": entities}})
 
-    def press(self, data: str) -> list:
-        message = {"message_id": next(self.ids), "date": 0, "chat": self.chat, "text": "…"}
+    def press(self, data: str, old: bool = False) -> list:
+        # Telegram sends date 0 for a message too old for the bot to edit.
+        message = {"message_id": next(self.ids), "date": 0 if old else 1, "chat": self.chat, "text": "…"}
         query = {"id": str(next(self.ids)), "from": self.user, "chat_instance": "x", "data": data, "message": message}
         return self._feed({"callback_query": query})
 
@@ -158,8 +159,23 @@ def test_student_flow():
 
     calls = h.press("pick:class:9a")
     assert (h.sub.kind, h.sub.slug) == ("class", "9a")
-    assert texts(calls)[0].startswith("✅ Класс 9А")
+    [reply] = texts(calls)
+    assert reply.startswith("✅ Класс 9А") and "Элективы · Класс 9А" in reply  # 9А has electives: asked first
+    assert ("⬜️ 🇬🇧 pre-IELTS · Пн, Ср", "el:s-pre-ielts") in buttons(calls[-1])
+    assert buttons(calls[-1])[-1] == ("Готово ➡️", "el:done")
+
+    calls = h.press("el:done")
+    assert texts(calls)[0].startswith("Элективы не отмечены")
+    assert "Класс 9А · расписание на неделю" in texts(calls)[1] and ELECTIVES in texts(calls)[1]
     assert "🔁 Сменить класс" in menu(calls[-1])
+
+
+def test_class_without_electives_gets_the_week_straight_away():
+    h = Harness()
+    calls = h.press("pick:class:3a")
+    assert texts(calls)[0] == "✅ Класс 3А. Если расписание изменится, я пришлю новое."
+    assert "Класс 3А · расписание на неделю" in texts(calls)[1]
+    assert "У класса 3А элективов нет" in texts(h.text("/electives"))[0]
 
 
 def test_teacher_flow():
@@ -261,6 +277,91 @@ def test_unknown_entry():
     calls = h.press("pick:teacher:nobody")
     assert h.sub is None
     assert calls[-1].show_alert
+
+
+# --- electives ---
+
+ELECTIVES = "Элективы (STEM / Art / Гуманитарное / Спорт)"
+
+
+def test_ticking_electives():
+    h = Harness()
+    h.press("pick:class:10a")
+    calls = h.press("el:s-football")
+    assert h.sub.electives == {"s-football"}
+    [edit] = [c for c in calls if isinstance(c, EditMessageReplyMarkup)]  # only the checkboxes are redrawn
+    assert ("✅ ⚽ Футбол · Вт", "el:s-football") in buttons(edit)
+    assert ("⬜️ 🎓 AP Physics · Пн, Чт", "el:ap-physics") in buttons(edit)
+
+    h.press("el:ap-physics")
+    h.press("el:s-tedx")
+    h.press("el:s-tedx")  # changed their mind
+    assert h.sub.electives == {"s-football", "ap-physics"}
+
+    calls = h.press("el:done")
+    assert texts(calls)[0] == (
+        "🎯 Ваши элективы: <b>Футбол</b> (Вт), <b>AP Physics</b> (Пн, Чт).\n"
+        "Они уже в расписании 👇 Изменить: /electives"
+    )
+    week = texts(calls)[1]
+    assert "<b>Футбол</b> — Рахат мырза · Спортзал" in week and "<b>AP Physics</b> — Mr Quinton · каб. А301" in week
+    assert "🔁 Сменить класс" in menu(calls[-1])
+
+    today = texts(h.text("/today"))[0]  # every view has them
+    assert "Класс 10А" in today
+    assert "AP Physics" in texts(h.text("/week"))[0]
+
+
+def test_ticking_on_an_old_list_sends_it_again():
+    h = Harness()
+    h.press("pick:class:10a")
+    calls = h.press("el:s-sat", old=True)
+    [sent] = [c for c in calls if isinstance(c, SendMessage)]
+    assert "Элективы · Класс 10А" in sent.text and ("✅ 📝 SAT · Вт, Чт", "el:s-sat") in buttons(sent)
+
+
+def test_electives_command_and_settings_button():
+    h = Harness()
+    h.press("pick:class:7a")
+    h.press("el:j-programming")
+    calls = h.text("/electives")
+    assert "Элективы · Класс 7А" in texts(calls)[0] and "AP" not in texts(calls)[0]
+    assert ("✅ 💻 Programming · Вт, Чт", "el:j-programming") in buttons(calls[-1])
+
+    assert "🎯 Мои элективы" in labels(h.text("/settings")[-1])
+    calls = h.press("set:electives")
+    assert "Элективы · Класс 7А" in texts(calls)[0]
+
+
+def test_electives_of_another_class_are_refused():
+    h = Harness()
+    h.press("pick:class:9a")
+    assert h.press("el:ap-physics")[-1].show_alert  # AP is for grades 10 and 11
+    assert h.sub.electives == frozenset()
+
+
+def test_changing_class_drops_the_other_grades_electives():
+    h = Harness()
+    h.press("pick:class:7a")
+    h.press("el:j-football")
+    h.press("pick:class:10a")
+    assert buttons(h.text("/electives")[-1])[0][0].startswith("⬜️")  # nothing ticked for 10А
+    h.press("el:s-sat")
+    assert h.sub.electives == {"s-sat"}
+
+
+def test_only_students_have_electives():
+    h = Harness()
+    h.press("pick:teacher:zhasulanbek-bakhtiyar")
+    assert "Элективы отмечают ученики" in texts(h.text("/electives"))[0]
+    assert "🎯 Мои элективы" not in labels(h.text("/settings")[-1])
+    assert h.press("el:s-football")[-1].show_alert
+
+    h = Harness(group=True)
+    h.press("pick:class:9a")
+    assert "в личном чате" in texts(h.text("/electives"))[0]
+    assert "🎯 Мои элективы" not in labels(h.text("/settings")[-1])
+    assert h.press("el:s-football")[-1].show_alert
 
 
 # --- teacher list helpers ---
@@ -405,9 +506,11 @@ def test_group_upgraded_to_supergroup_keeps_its_class():
 
 def test_private_chat_gets_widgets():
     h = Harness(widgets=True)
-    calls = h.press("pick:class:9a")
-    assert texts(calls)[0].startswith("✅ Класс 9А")
+    assert texts(h.press("pick:class:9a"))[0].startswith("✅ Класс 9А")
+    h.press("el:s-digital-lab")
+    calls = h.press("el:done")
     [week] = widgets(calls)
+    assert ">Digital Lab</b>" in week.html
     assert week.caption == "🗓 <b>Класс 9А · расписание на неделю</b>"
     assert "📚 Класс 9А" in week.html and "🔁 Сменить класс" in menu(week)
 

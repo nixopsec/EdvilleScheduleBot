@@ -4,7 +4,10 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from collections.abc import Collection
+
 from .edville import Entity, Kind
+from .electives import Course
 from .storage import Subscription
 
 BTN_NEXT = "⏭ Следующий урок"
@@ -16,6 +19,7 @@ BTN_CHANGE = {"class": "🔁 Сменить класс", "teacher": "🔁 Сме
 TEACHERS_PER_PAGE = 16
 BACK_TO_ROLE = "back"
 NOOP = "noop"
+ELECTIVES_DONE = "done"
 
 
 class Role(CallbackData, prefix="role"):
@@ -32,7 +36,11 @@ class TeacherPage(CallbackData, prefix="tpage"):
 
 
 class Setting(CallbackData, prefix="set"):
-    action: str  # "daily", "earlier", "later", "next", "changes" or "change" (pick another timetable)
+    action: str  # "daily", "earlier", "later", "next", "changes", "electives" or "change" (pick another timetable)
+
+
+class Elective(CallbackData, prefix="el"):
+    course: str  # a course id from electives.py, or ELECTIVES_DONE
 
 
 def role_picker() -> InlineKeyboardMarkup:
@@ -100,7 +108,18 @@ def _checkbox(on: bool) -> str:
     return "✅" if on else "⬜️"
 
 
-def settings_menu(sub: Subscription) -> InlineKeyboardMarkup:
+def electives_picker(courses: list[Course], chosen: Collection[str]) -> InlineKeyboardMarkup:
+    """A checkbox for each course the class has, with its days, then "Готово"."""
+    kb = InlineKeyboardBuilder()
+    for c in courses:
+        kb.button(text=f"{_checkbox(c.id in chosen)} {c.icon} {c.name} · {c.days}", callback_data=Elective(course=c.id))
+    kb.adjust(1)
+    kb.row(InlineKeyboardButton(text="Готово ➡️", callback_data=Elective(course=ELECTIVES_DONE).pack()))
+    return kb.as_markup()
+
+
+def settings_menu(sub: Subscription, electives: bool = False) -> InlineKeyboardMarkup:
+    """`electives`: show the button that opens the student's electives (private chats of classes that have them)."""
     kb = InlineKeyboardBuilder()
     daily = f"{_checkbox(sub.daily)} Расписание на день в {sub.daily_time:%H:%M}"
     kb.button(text=daily, callback_data=Setting(action="daily"))
@@ -109,6 +128,8 @@ def settings_menu(sub: Subscription) -> InlineKeyboardMarkup:
     next_lesson = f"{_checkbox(sub.next_lesson)} Следующий урок после каждого урока"
     kb.button(text=next_lesson, callback_data=Setting(action="next"))
     kb.button(text=f"{_checkbox(sub.notify)} Изменения в расписании", callback_data=Setting(action="changes"))
+    if electives:
+        kb.button(text="🎯 Мои элективы", callback_data=Setting(action="electives"))
     kb.button(text=BTN_CHANGE[sub.kind], callback_data=Setting(action="change"))
-    kb.adjust(1, 2, 1, 1, 1)
+    kb.adjust(1, 2, 1)  # the rest one per row
     return kb.as_markup()

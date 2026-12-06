@@ -96,11 +96,12 @@ def test_class_schedule():
     monday = s.day(0)
     assert monday.items[0] == Break("🌅 Завтрак", "08:00–08:30")
     assert monday.lessons[0] == Lesson(1, "08:30–09:10", "Физическая культура", "Рахат Кенесбеков")
-    # Lessons are numbered by bell period, as on the site; 9А has lunch in period 7.
-    assert [l.num for l in monday.lessons] == [1, 2, 3, 4, 5, 6, 8, 9, 10, 11]
+    # 9А has lunch in bell period 7. Lunch isn't a lesson, so the lesson after it is the 7th.
+    assert [l.num for l in monday.lessons] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert [i.name for i in monday.items if isinstance(i, Break)] == ["🌅 Завтрак", "🥐 Бранч", "🍽 Обед", "🍎 Полдник"]
     lunch = monday.items.index(Break("🍽 Обед", "13:10–13:50"))
-    assert monday.items[lunch - 1].num == 6 and monday.items[lunch + 1].num == 8
+    assert monday.items[lunch - 1].num == 6 and monday.items[lunch + 1] == Lesson(7, "13:55–14:35", "Химия", "Кунсулу Базарбаева")
+    assert s.bells[6] == "13:55–14:35" and len(s.bells) == 10  # 11 bell periods, one of them lunch
 
 
 def test_double_lesson_takes_two_periods():
@@ -112,9 +113,25 @@ def test_double_lesson_takes_two_periods():
 
 
 def test_first_lunch_group():
-    monday = timetable().schedule("class", "5a").day(0)
-    assert Break("🍽 Обед", "12:20–13:10") in monday.items
-    assert 6 not in [l.num for l in monday.lessons]
+    s = timetable().schedule("class", "5a")
+    monday = s.day(0)
+    lunch = monday.items.index(Break("🍽 Обед", "12:20–13:10"))
+    after = monday.items[lunch + 1]
+    assert (monday.items[lunch - 1].num, after.num, after.time) == (5, 6, "13:10–13:50")
+    assert [l.num for l in monday.lessons] == list(range(1, len(monday.lessons) + 1))
+    assert "12:25–13:05" not in s.bells  # bell period 6 is lunch
+
+
+def test_lesson_in_the_lunch_period_keeps_bell_numbers():
+    data = site_data()
+    data["lessons"].append({"day": 0, "slot": 7, "subj": "Шахматы", "classes": ["9А"], "teachers": ["X"]})
+    nums = [l.num for l in Timetable(data).schedule("class", "9a").day(0).lessons]
+    assert nums == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]  # no two periods share a number
+
+
+def test_teachers_keep_bell_period_numbers():
+    s = timetable().schedule("teacher", "kunsulu-bazarbaeva")
+    assert [(l.num, l.time) for l in s.day(0).lessons][0] == (7, "13:10–13:50")
 
 
 def test_teacher_schedule_lists_classes():
@@ -234,7 +251,7 @@ def next_of(schedule, day, hhmm):
         (0, "08:30", (0, 2, "09:15")),  # lesson 1 just started, so it's not "next"
         (0, "10:10", (0, 4, "10:55")),  # during lesson 3: brunch is skipped
         (0, "10:45", (0, 4, "10:55")),  # during brunch
-        (0, "13:20", (0, 8, "13:55")),  # during lunch
+        (0, "13:20", (0, 7, "13:55")),  # during lunch; the lesson after it is the 7th
         (0, "16:30", (1, 1, "08:30")),  # during the last lesson -> tomorrow
         (4, "17:00", (0, 1, "08:30")),  # Friday evening -> Monday
         (5, "12:00", (0, 1, "08:30")),  # Saturday -> Monday

@@ -11,6 +11,7 @@ from aiogram import Bot
 
 from .delivery import deliver
 from .edville import Schedule
+from .electives import personalize
 from .keyboards import chat_menu
 from .storage import Storage, Subscription
 from .widgets import Post, day_posts, next_posts, use_widgets
@@ -69,6 +70,7 @@ class Announcer:
             schedule = self.db.get_snapshot(sub.kind, sub.slug)
             if schedule is None:
                 continue
+            schedule = personalize(schedule, sub.electives)
             posts = due(sub, schedule, since, until, use_widgets(self.widgets, sub.chat_id))
             if posts:
                 await deliver(self.bot, self.db, sub.chat_id, posts, chat_menu(sub.chat_id, sub.kind))

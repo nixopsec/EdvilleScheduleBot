@@ -25,7 +25,7 @@ from datetime import datetime, time, timedelta
 from html import escape
 
 from .edville import Break, Day, Lesson, Schedule
-from .render import label, render_day, render_next, render_week, when_next
+from .render import label, render_day, render_next, render_week, room_label, when_next
 
 log = logging.getLogger(__name__)
 
@@ -288,7 +288,7 @@ def next_widget(
         return None
     start, end = (int(m.timestamp() * 1000) for m in moment)
     details = " · ".join(escape(x) for x in (lesson.time, lesson.meta) if x)
-    room = f'<span class="r x">🚪 каб. {escape(lesson.room)}</span>' if lesson.room else ""
+    room = f'<span class="r x">🚪 {room_label(lesson.room)}</span>' if lesson.room else ""
     html = (
         f"<style>{_NEXT_CSS}{_colors({lesson.subject})}</style>"
         f'<div class="h x">⏭ Следующий урок · {label(schedule.kind, schedule.title)}</div>'
@@ -343,7 +343,7 @@ def next_posts(
     """The next lesson: a widget with a live countdown, or the text message."""
     text = render_next(schedule, day, lesson, now, note)
     if widgets:
-        where = f", каб. {escape(lesson.room)}" if lesson.room else ""
+        where = f", {room_label(lesson.room)}" if lesson.room else ""
         start = lesson.time.split("–")[0]
         caption = _caption(note, f"⏭ Следующий урок: <b>{escape(lesson.subject)}</b>, {start}{where}")
         if widget := next_widget(schedule, day, lesson, now, caption, (text,)):

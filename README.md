@@ -17,6 +17,16 @@ to students and teachers, and sends them the new timetable whenever theirs chang
   **⏭ Следующий урок · 📅 Сегодня · ➡️ Завтра · 🗓 Неделя · 🔁 Сменить класс / Сменить учителя**.
   A student sees each lesson's teacher; a teacher sees each lesson's class. Both see
   the room ("каб. А206"), when the site gives one.
+- **Electives and AP.** The site has one lesson for all electives, "Элективы (STEM / Art /
+  Гуманитарное / Спорт)" at 11:40 Monday to Thursday. When a student picks a class that has
+  electives (grades 5–11), the bot first asks which ones they take: a checkbox list of the
+  electives for their grade (5–7 and 8–11 have different ones, IELTS is per grade) and, for
+  grades 10–11, the AP courses, each with its days ("⚽ Футбол · Вт"). After "Готово ➡️" each
+  chosen course is shown at its time in place of "Элективы" (e.g. "Футбол — Рахат мырза ·
+  Спортзал"). AP courses after school take the place of Study Time or a club, or fill a free
+  period. A day with none of their courses is shown as on the site. If the site has a real
+  lesson at the same time, both are shown. `/electives` (or 🎯 Мои элективы in `/settings`)
+  changes the list. The daily post, next lesson and change notifications use it too.
 - **⏭ Следующий урок** (or `/next`) shows the first lesson that starts after the current
   time, with a countdown ("⏳ Через 12 мин"). Breakfast, brunch, lunch and snack are
   skipped, a lesson already in progress doesn't count, and teachers' free periods are
@@ -119,6 +129,7 @@ Settings (in `.env`):
 ```
 bot/
   edville.py    "API" for the timetable site: downloads its data, lays out each class's and teacher's week
+  electives.py  the electives and AP courses (from the school's spreadsheets) and putting a student's into their week
   storage.py    SQLite: which chat follows which timetable, and the last known version of each
   render.py     Telegram message formatting and the lesson-by-lesson diff
   widgets.py    the timetable and next lesson as HTML widgets, with text as the fallback
@@ -180,15 +191,23 @@ The widget's text version goes with it, and `delivery.send` sends that text if
 
 ## Notes on the site's data
 
-- Lessons are numbered by bell period, like on the site, so there is a gap where
-  lunch is: classes in the first lunch group have no 6th lesson, the others no 7th.
+- Lunch takes a bell period but isn't a lesson, so a class's lessons after lunch are
+  numbered without it: in the first lunch group the lesson at 13:10 is the 6th, in the
+  second the one at 13:55 is the 7th. Teachers teach classes from both groups, so their
+  lessons keep the bell period's number. If the site puts a lesson in a class's lunch
+  period anyway, that class keeps the bell numbers too, so that no two lessons share a number.
+- The electives and AP courses aren't on the site, only in two spreadsheets the school sends
+  around ("Элективы расписание.xlsx", "AP расписание.xlsx"). `COURSES` in `bot/electives.py`
+  is a copy of them; update it when they change. A student's ticks are kept by course id, so
+  keep the ids when editing a course. The AP sheet doesn't say which grades take AP; the bot
+  offers it to grades 10 and 11 (`AP` in that file).
 - Rooms come from each lesson's `room`. A lesson whose class is split between several
   teachers has one room per teacher, in the teachers' order ("А208, А305, А304"). The
   class sees all of them, and each teacher sees only their own. PE, walks and clubs
   usually have no room (`""` or `"-"`), and then none is shown.
-- When the bot switched from the old site (edvilletimetable.pythonanywhere.com), and
-  again when it started showing rooms, the saved snapshots were dropped once. So
-  neither was announced as a timetable change.
+- When the bot switched from the old site (edvilletimetable.pythonanywhere.com), when it
+  started showing rooms, and when lunch stopped counting as a lesson number, the saved
+  snapshots were dropped once. So none of these was announced as a timetable change.
 
 ## Tests
 
@@ -201,7 +220,8 @@ The tests run offline against a saved copy of the site's data in `tests/fixtures
 (re-create it from the page's `<script id="seed">` if the site's format changes), and the
 download code against a fake site served on localhost. The saved copy predates rooms, so
 the room tests add rooms to a few lessons themselves.
-They cover the timetable layout, picking the copy a visitor sees, formatting and diffs, the
+They cover the timetable layout, putting electives and AP courses into a student's week,
+picking the copy a visitor sees, formatting and diffs, the
 widgets (size limits, escaping, captions, the text fallback), the change watcher (settling,
 outages, muted and blocked users, teachers, moved ids), the scheduled posts, the database
 upgrades, and the full student, teacher and group-chat conversations driven through

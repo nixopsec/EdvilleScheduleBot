@@ -45,13 +45,16 @@ def render_day(schedule: Schedule, day: Day, note: str = "") -> str:
     return "\n".join(lines).strip()
 
 
-def _room(room: str) -> str:
-    return f"каб. {escape(room)}" if room else ""
+def room_label(room: str) -> str:
+    """ "каб. А206", but a place that isn't a numbered room is just named ("Спортзал")."""
+    if not room:
+        return ""
+    return f"каб. {escape(room)}" if any(ch.isdigit() for ch in room) else escape(room)
 
 
 def _lesson_lines(lesson: Lesson) -> list[str]:
     lines = [f"{_num(lesson.num)} <b>{escape(lesson.subject)}</b>"]
-    details = " · ".join(x for x in (lesson.time, escape(lesson.meta), _room(lesson.room)) if x)
+    details = " · ".join(x for x in (lesson.time, escape(lesson.meta), room_label(lesson.room)) if x)
     if details:
         lines.append(f"      {details}")
     return lines
@@ -93,7 +96,7 @@ def render_week(schedule: Schedule) -> list[str]:
         for lesson in day.lessons:
             start = lesson.time.split("–")[0]
             line = f"<code>{lesson.num:>2}</code> {start} <b>{escape(lesson.subject)}</b>"
-            details = " · ".join(x for x in (escape(lesson.meta), _room(lesson.room)) if x)
+            details = " · ".join(x for x in (escape(lesson.meta), room_label(lesson.room)) if x)
             if details:
                 line += f" — {details}"
             lines.append(line)
@@ -155,7 +158,7 @@ def diff(old: Schedule, new: Schedule) -> list[Change]:
 def _describe(lessons: tuple[Lesson, ...]) -> str:
     parts = []
     for l in lessons:
-        details = " · ".join(x for x in (escape(l.meta), _room(l.room)) if x)
+        details = " · ".join(x for x in (escape(l.meta), room_label(l.room)) if x)
         parts.append(f"{escape(l.subject)} ({details})" if details else escape(l.subject))
     return " / ".join(parts)
 
@@ -169,7 +172,7 @@ def _render_change(c: Change, kind: Kind) -> str:
     if len(c.old) == len(c.new) == 1:
         o, n = c.old[0], c.new[0]
         if (o.subject, o.meta, o.time) == (n.subject, n.meta, n.time):
-            before, after = (_room(l.room) or "кабинет не указан" for l in (o, n))
+            before, after = (room_label(l.room) or "кабинет не указан" for l in (o, n))
             return f"🚪 {where}, {escape(n.subject)}: {before} → {after}"
         if o.subject == n.subject and o.meta == n.meta:
             return f"🕒 {where}, {escape(n.subject)}: {o.time} → {n.time}"

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import time
 from pathlib import Path
@@ -21,7 +22,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     updated_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     daily       INTEGER NOT NULL DEFAULT 0,        -- post the day's timetable at daily_time
     daily_time  TEXT    NOT NULL DEFAULT '07:30',
-    next_lesson INTEGER NOT NULL DEFAULT 0         -- post the next lesson when each lesson ends
+    next_lesson INTEGER NOT NULL DEFAULT 0,        -- post the next lesson when each lesson ends
+    electives   TEXT    NOT NULL DEFAULT ''        -- a student's electives and AP courses: ids from electives.py, comma-separated
 );
 CREATE INDEX IF NOT EXISTS subscriptions_entity ON subscriptions (kind, slug);
 
@@ -39,8 +41,9 @@ ADDED_COLUMNS = {
     "daily": "INTEGER NOT NULL DEFAULT 0",
     "daily_time": "TEXT NOT NULL DEFAULT '07:30'",
     "next_lesson": "INTEGER NOT NULL DEFAULT 0",
+    "electives": "TEXT NOT NULL DEFAULT ''",
 }
-_SUBSCRIPTION = "chat_id, kind, slug, title, notify, daily, daily_time, next_lesson"
+_SUBSCRIPTION = "chat_id, kind, slug, title, notify, daily, daily_time, next_lesson, electives"
 
 # Bump this when snapshots saved by an older version can't be compared with new
 # ones. Older snapshots are then dropped and the watcher quietly saves fresh
@@ -49,7 +52,9 @@ _SUBSCRIPTION = "chat_id, kind, slug, title, notify, daily, daily_time, next_les
 #      edville-time.netlify.app, which numbers lessons by bell period.
 #   3: lessons have rooms; older snapshots have none, so every lesson would
 #      look like it got a new room.
-SNAPSHOT_VERSION = 3
+#   4: a class's lessons after lunch are numbered without it (the 7th bell
+#      period became the 6th lesson), and snapshots keep the bell times.
+SNAPSHOT_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,7 @@ class Subscription:
     daily: bool = False
     daily_time: time = time(7, 30)
     next_lesson: bool = False
+    electives: frozenset[str] = frozenset()  # ids of the student's courses in electives.py
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Subscription:
@@ -74,6 +80,7 @@ class Subscription:
             daily=bool(row["daily"]),
             daily_time=time.fromisoformat(row["daily_time"]),
             next_lesson=bool(row["next_lesson"]),
+            electives=frozenset(filter(None, row["electives"].split(","))),
         )
 
 
@@ -125,6 +132,12 @@ class Storage:
         with self._db:
             self._db.execute("UPDATE subscriptions SET next_lesson = ? WHERE chat_id = ?", (int(enabled), chat_id))
 
+    def set_electives(self, chat_id: int, ids: Iterable[str]) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE subscriptions SET electives = ? WHERE chat_id = ?", (",".join(sorted(set(ids))), chat_id)
+            )
+
     def unsubscribe(self, chat_id: int) -> None:
         with self._db:
             self._db.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_id,))
@@ -169,11 +182,12 @@ class Storage:
             "SELECT 1 FROM subscriptions WHERE kind = ? AND slug = ? LIMIT 1", (kind, slug)
         ).fetchone() is not None
 
-    def subscribers(self, kind: Kind, slug: str) -> list[int]:
+    def subscribers(self, kind: Kind, slug: str) -> list[Subscription]:
+        """The chats that get told when this timetable changes."""
         rows = self._db.execute(
-            "SELECT chat_id FROM subscriptions WHERE kind = ? AND slug = ? AND notify = 1", (kind, slug)
+            f"SELECT {_SUBSCRIPTION} FROM subscriptions WHERE kind = ? AND slug = ? AND notify = 1", (kind, slug)
         )
-        return [r[0] for r in rows]
+        return [Subscription.from_row(row) for row in rows]
 
     # --- snapshots ---
 

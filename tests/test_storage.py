@@ -30,6 +30,27 @@ def test_database_from_before_the_settings_still_works(tmp_path):
     assert sub.daily_time == time(8, 15)
 
 
+def test_electives_are_kept_per_chat(tmp_path):
+    path = tmp_path / "bot.sqlite3"
+    old = sqlite3.connect(path)  # from before electives
+    old.executescript(
+        """CREATE TABLE subscriptions (
+               chat_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL,
+               notify INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+           INSERT INTO subscriptions (chat_id, kind, slug, title) VALUES (1, 'class', '9a', '9А');"""
+    )
+    old.close()
+    db = Storage(path)
+    assert db.get_subscription(1).electives == frozenset()
+    db.subscribe(2, NINE_A)
+    db.set_electives(1, ["s-sat", "s-tedx", "s-sat"])
+    assert db.get_subscription(1).electives == {"s-sat", "s-tedx"}
+    db.subscribe(1, NINE_A)  # picking the class again keeps them
+    assert {s.chat_id: s.electives for s in db.subscribers("class", "9a")} == {1: {"s-sat", "s-tedx"}, 2: set()}
+    db.set_electives(1, [])
+    assert db.get_subscription(1).electives == frozenset()
+
+
 def test_announcing_lists_chats_with_scheduled_posts():
     db = Storage(":memory:")
     for chat_id in (1, 2, 3):
@@ -52,7 +73,7 @@ def test_move_chat():
     assert db.get_subscription(-2) is None and db.get_subscription(-1002).slug == "5a"
 
 
-@pytest.mark.parametrize("version", [0, 2])  # from the old site; from before rooms
+@pytest.mark.parametrize("version", [0, 2, 3])  # the old site; before rooms; before lunch was left out of the numbers
 def test_older_snapshots_are_dropped_once(tmp_path, version):
     path = tmp_path / "bot.sqlite3"
     db = Storage(path)

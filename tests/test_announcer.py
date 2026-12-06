@@ -139,3 +139,15 @@ def test_widget_to_a_missing_chat_forgets_it():
     bot = FakeBot(refuse_widgets="Bad Request: chat not found")
     asyncio.run(deliver(bot, db, 5, [WidgetPost("<b>hi</b>", "caption", ("text",))]))
     assert bot.sent == [] and db.get_subscription(5) is None
+
+
+def test_announce_puts_in_the_students_electives():
+    db = Storage(":memory:")
+    db.save_snapshot(schedule_9a())
+    db.subscribe(5, NINE_A)
+    db.set_next_lesson(5, True)
+    db.set_electives(5, ["s-digital-lab"])
+    bot = FakeBot()
+    asyncio.run(Announcer(bot, db, at(0, "11:30").tzinfo).announce(at(0, "11:30"), at(0, "11:36")))
+    [(_, text, _)] = bot.sent  # lesson 4 ended at 11:35
+    assert "5️⃣ <b>Digital Lab</b>" in text and "Арсен мырза · каб. А302" in text

@@ -10,10 +10,11 @@ from aiogram import Bot
 
 from .delivery import deliver
 from .edville import EdvilleClient, EdvilleError, Kind, NotFound, Schedule, Timetable
+from .electives import personalize
 from .keyboards import chat_menu
 from .render import pack, render_changes, render_week
 from .storage import Storage
-from .widgets import WidgetPost, use_widgets, week_posts
+from .widgets import Post, WidgetPost, use_widgets, week_posts
 
 log = logging.getLogger(__name__)
 
@@ -97,16 +98,26 @@ class ScheduleWatcher:
         await self.notify(old, new)
 
     async def notify(self, old: Schedule, new: Schedule) -> None:
-        # The list of changes, then the new week: as a widget in private chats, otherwise
-        # packed into as few text messages as possible.
+        # Each student sees the timetable with their own electives in it, so chats
+        # with the same electives share the messages.
+        made: dict[tuple[frozenset[str], bool], list[Post]] = {}
+        for sub in self.db.subscribers(new.kind, new.slug):
+            key = (sub.electives, use_widgets(self.widgets, sub.chat_id))
+            if key not in made:
+                made[key] = self.posts(personalize(old, sub.electives), personalize(new, sub.electives), key[1])
+            if made[key]:
+                await deliver(self.bot, self.db, sub.chat_id, made[key], chat_menu(sub.chat_id, new.kind))
+                await asyncio.sleep(0.05)  # stay well under Telegram's ~30 messages/second
+
+    def posts(self, old: Schedule, new: Schedule, widgets: bool) -> list[Post]:
+        """The list of changes, then the new week: as a widget in private chats,
+        otherwise packed into as few text messages as possible. Nothing if what
+        changed is hidden from this chat, e.g. who teaches the electives it doesn't take."""
+        if old.fingerprint() == new.fingerprint():
+            return []
         changes = render_changes(old, new)
-        texts = pack([changes, *render_week(new)])
-        with_widget = texts
-        if self.widgets:
+        if widgets:
             week = week_posts(new, datetime.now(self.timezone), widgets=True)
             if isinstance(week[0], WidgetPost):
-                with_widget = [changes, *week]
-        for chat_id in self.db.subscribers(new.kind, new.slug):
-            posts = with_widget if use_widgets(self.widgets, chat_id) else texts
-            await deliver(self.bot, self.db, chat_id, posts, chat_menu(chat_id, new.kind))
-            await asyncio.sleep(0.05)  # stay well under Telegram's ~30 messages/second
+                return [changes, *week]
+        return pack([changes, *render_week(new)])

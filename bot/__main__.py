@@ -26,6 +26,7 @@ COMMANDS = [
     BotCommand(command="tomorrow", description="Расписание на завтра"),
     BotCommand(command="week", description="Расписание на неделю"),
     BotCommand(command="settings", description="Присылать расписание на день и следующий урок"),
+    BotCommand(command="electives", description="Мои элективы и AP"),
     BotCommand(command="change", description="Сменить класс или учителя"),
     BotCommand(command="stop", description="Не присылать изменения"),
     BotCommand(command="help", description="Помощь"),

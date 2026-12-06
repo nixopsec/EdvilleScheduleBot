@@ -113,6 +113,9 @@ class Schedule:
     slug: str
     title: str
     days: tuple[Day, ...]
+    # The time of lesson 1, 2, ... on this timetable ("" where the site gives none).
+    # Lets a lesson be put into a period that is free on some day (see electives.py).
+    bells: tuple[str, ...] = ()
 
     def day(self, index: int) -> Day | None:
         return next((d for d in self.days if d.index == index), None)
@@ -151,6 +154,7 @@ class Schedule:
                 }
                 for day in self.days
             ],
+            "bells": list(self.bells),
         }
 
     @classmethod
@@ -162,7 +166,7 @@ class Schedule:
                 fields = {k: v for k, v in raw.items() if k != "type"}
                 items.append(Lesson(**fields) if raw["type"] == "lesson" else Break(**fields))
             days.append(Day(day["index"], tuple(items)))
-        return cls(data["kind"], data["slug"], data["title"], tuple(days))
+        return cls(data["kind"], data["slug"], data["title"], tuple(days), tuple(data.get("bells") or ()))
 
 
 # --- names and ids -------------------------------------------------------------
@@ -328,29 +332,46 @@ class Timetable:
             Day(index, self._day(kind, name, [e for e in mine if e.day == index], lunch))
             for index in range(SCHOOL_DAYS)
         )
-        return Schedule(kind, entity.slug, entity.title, days)
+        lunch_period = lunch[0] if lunch else 0
+        bells = tuple(self._bells.get(p, "") for p in range(1, self._periods + 1) if p != lunch_period)
+        return Schedule(kind, entity.slug, entity.title, days, bells)
 
     def _day(
         self, kind: Kind, name: str, entries: list[_Entry], lunch: tuple[int, str] | None
     ) -> tuple[Lesson | Break, ...]:
         """One day, laid out like a column of the site's grid: meals and the
-        class's lunch in between the periods."""
+        class's lunch in between the periods.
+
+        Lunch takes a bell period, but it isn't a lesson, so a class's lessons
+        after it are numbered without it: with lunch in period 6, the lesson in
+        period 7 is the 6th. Teachers have no lunch on their timetable (it
+        depends on the class), so their lessons keep the bell period's number."""
         if not entries:
             return ()
-        periods: dict[int, list[Lesson]] = {}
+        periods: dict[int, list[_Entry]] = {}
         for e in entries:
-            meta = ", ".join(e.teachers) if kind == "class" else _classes(e.classes)
-            room = e.room(kind, name)
             for period in range(e.slot, e.slot + e.length):  # a double lesson takes two periods
-                periods.setdefault(period, []).append(
-                    Lesson(period, self._bells.get(period, ""), e.subject, meta, room)
-                )
+                periods.setdefault(period, []).append(e)
+        # If the site puts a lesson in the lunch period anyway, renumbering would
+        # give two periods the same number, so the bell numbers stay.
+        skipped = lunch[0] if lunch and lunch[0] not in periods else 0
 
         items: list[Lesson | Break] = self._meals_after(0)
         for period in range(1, max(self._periods, *periods) + 1):
             if lunch and period == lunch[0]:
                 items.append(Break(LUNCH, lunch[1]))
-            items += sorted(periods.get(period, ()), key=lambda l: (l.subject, l.meta, l.room))
+            num = period - 1 if skipped and period > skipped else period
+            lessons = [
+                Lesson(
+                    num,
+                    self._bells.get(period, ""),
+                    e.subject,
+                    ", ".join(e.teachers) if kind == "class" else _classes(e.classes),
+                    e.room(kind, name),
+                )
+                for e in periods.get(period, ())
+            ]
+            items += sorted(lessons, key=lambda l: (l.subject, l.meta, l.room))
             items += self._meals_after(period)
         return tuple(items)
 

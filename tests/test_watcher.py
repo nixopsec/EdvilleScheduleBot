@@ -198,3 +198,24 @@ def test_private_chats_get_the_new_week_as_a_widget():
     assert bot.widgets == [(1, "🗓 <b>Класс 9А · расписание на неделю</b>")]
     group = [text for chat, text in bot.sent if chat == -100]
     assert len(group) == 1 and "Пн, 4 урок" in group[0] and "расписание на неделю" in group[0]  # packed text
+
+
+def test_each_student_is_told_about_their_own_timetable():
+    watcher, db, site, bot = make()
+    db.subscribe(1, NINE_A)
+    db.subscribe(2, NINE_A)
+    db.set_electives(2, ["s-digital-lab"])  # Mondays and Wednesdays at 11:40
+    poll(watcher)
+
+    # Who teaches Monday's electives changed: only chat 1 sees that lesson.
+    site.edit(0, 5, "9А", teachers=["Арсен Каскаров"])
+    poll(watcher)
+    poll(watcher)
+    assert {chat for chat, _ in bot.sent} == {1}
+
+    bot.sent.clear()
+    site.edit(0, 4, "9А", subj="Геометрия")
+    poll(watcher)
+    poll(watcher)
+    [mine] = [text for chat, text in bot.sent if chat == 2]
+    assert "Пн, 4 урок" in mine and "Digital Lab" in mine and "Элективы (STEM" not in mine.split("ВТОРНИК")[0]
